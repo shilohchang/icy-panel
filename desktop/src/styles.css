@@ -1,0 +1,84 @@
+@import 'tailwindcss';
+
+@plugin 'daisyui' {
+  themes: false;
+  logs: false;
+}
+
+@plugin 'daisyui/theme' {
+  name: 'icy';
+  default: true;
+  prefersdark: false;
+  color-scheme: light;
+
+  --color-base-100: #ffffff;
+  --color-base-200: #f7f8fa;
+  --color-base-300: #e8eaee;
+  --color-base-content: #101319;
+
+  --color-primary: #1f6feb;
+  --color-primary-content: #ffffff;
+  --color-secondary: #0b4bc4;
+  --color-secondary-content: #ffffff;
+  --color-accent: #4f9bff;
+  --color-accent-content: #ffffff;
+  --color-neutral: #1f2937;
+  --color-neutral-content: #f9fafb;
+
+  --color-info: #1f6feb;
+  --color-info-content: #ffffff;
+  --color-success: #17914a;
+  --color-success-content: #ffffff;
+  --color-warning: #b45309;
+  --color-warning-content: #ffffff;
+  --color-error: #d92d20;
+  --color-error-content: #ffffff;
+
+  --radius-selector: 0.5rem;
+  --radius-field: 0.5rem;
+  --radius-box: 0.75rem;
+  --size-selector: 0.25rem;
+  --size-field: 0.25rem;
+  --border: 1px;
+  --depth: 0;
+  --noise: 0;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+.app-shell {
+  height: 100vh;
+  overflow: hidden;
+}
+
+/* 侧边栏选中项：使用主色的浅底，而不是默认的深色块 */
+.menu li > button.menu-active {
+  background-color: color-mix(in oklab, var(--color-primary) 13%, #ffffff) !important;
+  color: var(--color-primary) !important;
+  font-weight: 500;
+}
+.menu li > button.menu-active svg {
+  opacity: 1;
+}
+
+/* 输入控件聚焦：统一用主色细环，避免默认的深色粗描边 */
+.input:focus,
+.input:focus-within,
+.select:focus,
+.select:focus-within,
+.textarea:focus,
+.textarea:focus-within {
+  outline: 2px solid color-mix(in oklab, var(--color-primary) 35%, transparent) !important;
+  outline-offset: 1px;
+  border-color: var(--color-primary) !important;
+}

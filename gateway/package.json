@@ -1,0 +1,27 @@
+{
+  "name": "@icypanel/gateway",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "IcyPanel 安全网关：mTLS + Passkey 双因素，面向宝塔面板的细粒度授权中转层",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "dev": "tsx watch src/index.ts",
+    "start": "node dist/index.js",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "cli": "node scripts/cli.mjs",
+    "seed": "node scripts/cli.mjs seed"
+  },
+  "dependencies": {
+    "@simplewebauthn/server": "^13.1.1",
+    "fastify": "^5.2.1",
+    "jose": "^5.9.6",
+    "zod": "^3.24.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.3"
+  }
+}

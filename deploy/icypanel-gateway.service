@@ -1,0 +1,40 @@
+[Unit]
+Description=IcyPanel 安全网关（mTLS + 通行密钥）
+Documentation=file:/opt/icypanel/docs/部署手册.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/icypanel/gateway
+EnvironmentFile=-/opt/icypanel/gateway/.env
+Environment=NODE_ENV=production
+
+# 需要读取 pki 下的私钥，因此以 root 运行；
+# 若改为普通用户，请先把 pki/ 与 data/ 的属主交给该用户。
+User=root
+ExecStart=/usr/bin/node dist/index.js
+Restart=always
+RestartSec=3
+
+# 加固：只允许写入数据目录
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+# data 存库与 JWT 密钥；pki/ca 存放签发客户端证书时生成的序列号文件
+ReadWritePaths=/opt/icypanel/data /opt/icypanel/pki
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+# 日志走 journald：journalctl -u icypanel-gateway -f
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=icypanel
+
+[Install]
+WantedBy=multi-user.target

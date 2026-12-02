@@ -1,0 +1,34 @@
+# 依赖与构建产物
+node_modules/
+dist/
+target/
+desktop/src-tauri/target/
+
+# 运行时数据与密钥（绝不入库）
+gateway/.env
+gateway/.env.*
+!gateway/.env.example
+data/
+pki/
+*.db
+*.db-wal
+*.db-shm
+*.secret
+
+# 签发的证书与临时文件
+*.crt
+*.key
+*.pem
+*.pfx
+enroll.json
+admin.json
+
+# 本地笔记与截图
+.workbuddy/
+*.zip
+
+# 编辑器
+.vscode/
+.idea/
+.DS_Store
+*.log

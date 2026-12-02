@@ -1,0 +1,106 @@
+import { randomUUID } from 'node:crypto';
+import {
+  generateRegistrationOptions,
+  generateAuthenticationOptions,
+  verifyRegistrationResponse,
+  verifyAuthenticationResponse,
+} from '@simplewebauthn/server';
+import { config } from '../config.js';
+import { badRequest } from '../errors.js';
+
+export interface Flow {
+  id: string;
+  kind: 'register' | 'login';
+  challenge: string;
+  userId: string;
+  username: string;
+  expires: number;
+}
+
+const flows = new Map<string, Flow>();
+const TTL = 5 * 60 * 1000;
+
+function sweep() {
+  const now = Date.now();
+  for (const [k, v] of flows) if (v.expires < now) flows.delete(k);
+}
+
+export function putFlow(f: Omit<Flow, 'id' | 'expires'>): Flow {
+  sweep();
+  const flow: Flow = { ...f, id: randomUUID(), expires: Date.now() + TTL };
+  flows.set(flow.id, flow);
+  return flow;
+}
+
+export function takeFlow(id: string, kind: Flow['kind']): Flow {
+  sweep();
+  const flow = flows.get(id);
+  if (!flow) throw badRequest('验证流程已过期，请重试');
+  if (flow.kind !== kind) throw badRequest('验证流程类型不匹配');
+  flows.delete(id);
+  return flow;
+}
+
+export async function registrationOptions(user: { id: string; username: string; displayName: string }, existing: { id: string; transports: string[] }[]) {
+  return generateRegistrationOptions({
+    rpName: config.webauthn.rpName,
+    rpID: config.webauthn.rpId,
+    userID: new TextEncoder().encode(user.id),
+    userName: user.username,
+    userDisplayName: user.displayName,
+    attestationType: 'none',
+    excludeCredentials: existing.map((c) => ({ id: c.id, transports: c.transports as any })),
+    authenticatorSelection: {
+      residentKey: 'preferred',
+      userVerification: 'preferred',
+    },
+  });
+}
+
+export async function verifyRegistration(flow: Flow, response: any) {
+  const result = await verifyRegistrationResponse({
+    response,
+    expectedChallenge: flow.challenge,
+    expectedOrigin: config.webauthn.origin,
+    expectedRPID: config.webauthn.rpId,
+    requireUserVerification: false,
+  });
+  if (!result.verified || !result.registrationInfo) throw badRequest('通行密钥注册验证失败');
+  const cred = result.registrationInfo.credential;
+  return {
+    credId: cred.id,
+    publicKey: Buffer.from(cred.publicKey).toString('base64url'),
+    counter: cred.counter ?? 0,
+    transports: JSON.stringify(cred.transports ?? []),
+  };
+}
+
+export async function authenticationOptions(creds: { id: string; transports: string[] }[]) {
+  return generateAuthenticationOptions({
+    rpID: config.webauthn.rpId,
+    allowCredentials: creds.map((c) => ({ id: c.id, transports: c.transports as any })),
+    userVerification: 'preferred',
+  });
+}
+
+export async function verifyAuthentication(
+  flow: Flow,
+  response: any,
+  cred: { id: string; publicKey: string; counter: number; transports: string },
+) {
+  const result = await verifyAuthenticationResponse({
+    response,
+    expectedChallenge: flow.challenge,
+    expectedOrigin: config.webauthn.origin,
+    expectedRPID: config.webauthn.rpId,
+    requireUserVerification: false,
+    credential: {
+      id: cred.id,
+      publicKey: Buffer.from(cred.publicKey, 'base64url'),
+      counter: cred.counter,
+      transports: JSON.parse(cred.transports || '[]'),
+    },
+  });
+  if (!result.verified) throw badRequest('通行密钥校验失败');
+  return { newCounter: result.authenticationInfo.newCounter };
+}
