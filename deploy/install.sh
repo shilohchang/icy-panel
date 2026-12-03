@@ -67,7 +67,7 @@ if [ ! -f .env ]; then
   cp .env.example .env
   read -rp "  网关域名（WebAuthn rpId，例如 panel.example.com）: " DOMAIN
   read -rp "  网关端口 [8443]: " PORT; PORT=${PORT:-8443}
-  read -rp "  宝塔面板地址（含端口与安全入口，如 http://127.0.0.1:17098/2aj98157）: " BTURL
+  read -rp "  宝塔面板地址（含端口与安全入口，如 http://127.0.0.1:12345/a1b2c3d4）: " BTURL
   BTURL=${BTURL:-http://127.0.0.1:8888}
   read -rsp "  宝塔接口密钥（面板 → 设置 → API 接口）: " BTSK; echo
   sed -i "s|^ICYPANEL_RP_ID=.*|ICYPANEL_RP_ID=${DOMAIN}|" .env

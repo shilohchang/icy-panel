@@ -104,7 +104,7 @@ class BtClient {
               this.lastError = `HTTP ${res.statusCode}`;
               const hint =
                 res.statusCode === 404
-                  ? '：接口路径不存在。面板若启用了「安全入口」，BT_URL 必须带上它，例如 http://127.0.0.1:17098/2aj98157'
+                  ? '：接口路径不存在。面板若启用了「安全入口」，BT_URL 必须带上它，例如 http://127.0.0.1:12345/a1b2c3d4'
                   : '';
               reject(new BtError(`面板返回 HTTP ${res.statusCode}${hint}`, 502, text.slice(0, 500)));
               return;
