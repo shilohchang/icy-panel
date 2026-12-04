@@ -162,11 +162,12 @@ export const OPS: OpDef[] = [
     },
   },
   {
-    key: 'site.config',
-    title: '修改网站配置',
+    // 11.x 没有 SetSite；改根目录必须走 SetPath，面板会同步重写站点配置
+    key: 'site.setpath',
+    title: '修改网站根目录',
     group: 'site',
     path: '/site',
-    action: 'SetSite',
+    action: 'SetPath',
     base: 'site.manage',
     ownKind: 'site',
     ownerParam: 'webname',
@@ -174,12 +175,41 @@ export const OPS: OpDef[] = [
     schema: {
       id: z.coerce.number().int().min(1),
       webname: z.string().min(1).max(64),
-      ps: z.string().max(128).optional(),
-      /** 网站根目录 */
-      path: z.string().max(256).optional(),
-      /** 面板 PHP 版本 id */
-      type_id: z.coerce.number().int().min(0).max(99).optional(),
-      /**  FTP / 数据库 等选项交给面板默认值 */
+      path: z.string().min(1).max(256),
+    },
+  },
+  {
+    key: 'site.setrunpath',
+    title: '修改运行目录',
+    group: 'site',
+    path: '/site',
+    action: 'SetSiteRunPath',
+    base: 'site.manage',
+    ownKind: 'site',
+    ownerParam: 'webname',
+    dangerous: true,
+    schema: {
+      id: z.coerce.number().int().min(1),
+      webname: z.string().min(1).max(64),
+      /** 相对站点根目录，例如 public、'' 表示根 */
+      runPath: z.string().max(128),
+    },
+  },
+  {
+    key: 'site.setps',
+    title: '修改网站备注',
+    group: 'site',
+    path: '/data',
+    action: 'setData',
+    base: 'site.manage',
+    ownKind: 'site',
+    ownerParam: 'webname',
+    schema: {
+      webname: z.string().min(1).max(64),
+      table: z.literal('sites'),
+      id: z.coerce.number().int().min(1),
+      field: z.literal('ps'),
+      value: z.string().max(128),
     },
   },
 

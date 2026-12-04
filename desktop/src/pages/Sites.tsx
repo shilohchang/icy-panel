@@ -11,7 +11,7 @@ export default function Sites({ me, onOpenDirectory }: { me: Me; onOpenDirectory
   const [kw, setKw] = useState('');
   const [creating, setCreating] = useState(false);
   const [configuring, setConfiguring] = useState<Site | null>(null);
-  const [configForm, setConfigForm] = useState({ ps: '', path: '', type_id: '' });
+  const [configForm, setConfigForm] = useState({ ps: '', path: '', runPath: '' });
   const [form, setForm] = useState({ webname: '', path: '', ps: '', type_id: '', port: '' });
   const [busy, setBusy] = useState('');
   const canManage = me.permissions.includes('site.manage.own');
@@ -88,7 +88,7 @@ export default function Sites({ me, onOpenDirectory }: { me: Me; onOpenDirectory
 
   function openConfig(s: Site) {
     setConfiguring(s);
-    setConfigForm({ ps: s.ps ?? '', path: s.path ?? '', type_id: '' });
+    setConfigForm({ ps: s.ps ?? '', path: s.path ?? '', runPath: '' });
   }
 
   async function saveConfig() {
@@ -96,20 +96,39 @@ export default function Sites({ me, onOpenDirectory }: { me: Me; onOpenDirectory
     if (!s) return;
     setBusy(`config:${s.name}`);
     try {
-      const res = await op.run('site.config', {
-        id: s.id,
-        webname: s.name,
-        ps: configForm.ps.trim(),
-        path: configForm.path.trim() || undefined,
-        type_id: configForm.type_id ? Number(configForm.type_id) : undefined,
-      });
-      if (!res?.ok || res.data?.status === false) {
-        toast(errorText(res, '保存失败'), 'err');
+      const steps: { key: string; params: Record<string, unknown>; label: string }[] = [
+        {
+          key: 'site.setps',
+          params: { webname: s.name, table: 'sites', id: Number(s.id), field: 'ps', value: configForm.ps.trim() },
+          label: '备注',
+        },
+      ];
+      const path = configForm.path.trim();
+      if (path && path !== s.path) {
+        steps.push({ key: 'site.setpath', params: { id: Number(s.id), webname: s.name, path }, label: '根目录' });
+      }
+      const runPath = configForm.runPath.trim();
+      if (runPath) {
+        steps.push({
+          key: 'site.setrunpath',
+          params: { id: Number(s.id), webname: s.name, runPath },
+          label: '运行目录',
+        });
+      }
+
+      const failed: string[] = [];
+      for (const step of steps) {
+        const res = await op.run(step.key, step.params);
+        if (!res?.ok || res.data?.status === false) failed.push(`${step.label}：${errorText(res, '保存失败')}`);
+      }
+
+      if (failed.length) {
+        toast(failed.join('；'), 'err');
       } else {
         toast('配置已保存', 'ok');
         setConfiguring(null);
-        await load();
       }
+      await load();
     } catch (e) {
       toast((e as Error).message, 'err');
     } finally {
@@ -331,14 +350,15 @@ export default function Sites({ me, onOpenDirectory }: { me: Me; onOpenDirectory
             />
           </fieldset>
           <fieldset className="fieldset">
-            <legend className="fieldset-legend">PHP 版本 ID（留空不改）</legend>
+            <legend className="fieldset-legend">运行目录（相对根目录，留空不改）</legend>
             <input
-              className="input w-full"
-              placeholder="例如 8"
-              value={configForm.type_id}
-              onChange={(e) => setConfigForm({ ...configForm, type_id: e.target.value })}
+              className="input w-full font-mono"
+              placeholder="public"
+              value={configForm.runPath}
+              onChange={(e) => setConfigForm({ ...configForm, runPath: e.target.value })}
             />
           </fieldset>
+          <p className="text-xs text-base-content/50">PHP 版本请在创建网站时选择；如需后续修改请提供面板对应方法名。</p>
         </Modal>
       )}
     </div>
