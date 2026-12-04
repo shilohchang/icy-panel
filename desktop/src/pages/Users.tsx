@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { bridge, errorText, op } from '../lib/bridge';
-import { Badge, Empty, Icon, Loading, Modal, Notice, fmtAgo, fmtTime, shortFp, useToast } from '../components/ui';
+import { Badge, Empty, Icon, Loading, Modal, Notice, confirmDialog, fmtAgo, fmtTime, shortFp, useToast } from '../components/ui';
 import type { Me, UserItem } from '../lib/types';
 
 type Tab = 'users' | 'devices' | 'ownership' | 'matrix';
@@ -151,7 +151,7 @@ export default function Users({ me }: { me: Me }) {
   }
 
   async function revokeDevice(d: any) {
-    if (!window.confirm(`吊销「${d.label}」？`)) return;
+    if (!(await confirmDialog(`吊销「${d.label}」？`, { danger: true, okText: '吊销' }))) return;
     const res = await bridge.api('DELETE', `/api/devices/${d.id}`);
     if (!res?.ok) toast(errorText(res, '吊销失败'), 'err');
     else {
@@ -284,7 +284,7 @@ export default function Users({ me }: { me: Me }) {
                             className="btn btn-xs btn-ghost text-error"
                             disabled={u.id === me.user.id}
                             onClick={async () => {
-                              if (!window.confirm(`删除 ${u.username}？`)) return;
+                              if (!(await confirmDialog(`删除 ${u.username}？`, { danger: true, okText: '删除' }))) return;
                               const res = await bridge.api('DELETE', `/api/users/${u.id}`);
                               if (!res?.ok) toast(errorText(res, '删除失败'), 'err');
                               else {

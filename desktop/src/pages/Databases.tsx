@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { op, errorText } from '../lib/bridge';
-import { Badge, Empty, Icon, Loading, Modal, Notice, useToast } from '../components/ui';
+import { Badge, Empty, Icon, Loading, Modal, Notice, confirmDialog, useToast } from '../components/ui';
 import type { DatabaseItem, Me } from '../lib/types';
 
 export default function Databases({ me }: { me: Me }) {
@@ -73,7 +73,7 @@ export default function Databases({ me }: { me: Me }) {
   }
 
   async function remove(db: DatabaseItem) {
-    if (!window.confirm(`删除 ${db.name}？`)) return;
+    if (!(await confirmDialog(`删除 ${db.name}？`, { danger: true, okText: '删除' }))) return;
     setBusy(db.name);
     try {
       const res = await op.run('database.delete', { name: db.name, id: db.id });

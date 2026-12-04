@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { op, errorText } from '../lib/bridge';
-import { Badge, Empty, Icon, Loading, Modal, Notice, useToast } from '../components/ui';
+import { Badge, Empty, Icon, Loading, Modal, Notice, confirmDialog, useToast } from '../components/ui';
 import type { CronItem, Me } from '../lib/types';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -79,7 +79,7 @@ export default function Cron({ me }: { me: Me }) {
   }
 
   async function remove(row: CronItem) {
-    if (!window.confirm(`删除「${row.name}」？`)) return;
+    if (!(await confirmDialog(`删除「${row.name}」？`, { danger: true, okText: '删除' }))) return;
     setBusy(String(row.id));
     try {
       const res = await op.run('cron.delete', { id: row.id });

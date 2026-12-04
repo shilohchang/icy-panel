@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { bridge, isDesktop, listenPasskeyResult } from '../lib/bridge';
 import { demoBridge } from '../lib/demo';
-import { Icon, Modal } from '../components/ui';
+import { Icon, Modal, confirmDialog } from '../components/ui';
 import { QrImage } from '../components/QrCode';
 import { unreachableForPhone } from '../lib/url';
 import type { AppConfig, DeviceStatus } from '../lib/types';
@@ -373,7 +373,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   }
 
   async function switchAccount() {
-    if (!window.confirm('解绑当前设备并切换账号？')) return;
+    if (!(await confirmDialog('解绑当前设备并切换账号？', { danger: true, okText: '解绑并切换' }))) return;
     stopLoginTimers();
     setLoginQr(null);
     setLoginState('idle');

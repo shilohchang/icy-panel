@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { op, errorText } from '../lib/bridge';
-import { Badge, Empty, Icon, Loading, Modal, Notice, useToast } from '../components/ui';
+import { Badge, Empty, Icon, Loading, Modal, Notice, confirmDialog, useToast } from '../components/ui';
 import type { Me, Site } from '../lib/types';
 
 export default function Sites({ me }: { me: Me }) {
@@ -164,8 +164,8 @@ export default function Sites({ me }: { me: Me }) {
                             <button
                               className="btn btn-xs btn-ghost text-error"
                               disabled={busy === s.name}
-                              onClick={() => {
-                                if (window.confirm(`删除 ${s.name}？`)) {
+                              onClick={async () => {
+                                if (await confirmDialog(`删除 ${s.name}？`, { danger: true, okText: '删除' })) {
                                   act('site.delete', { id: s.id, webname: s.name, port: 80 }, '已删除', s.name);
                                 }
                               }}

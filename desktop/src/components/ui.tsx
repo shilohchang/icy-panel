@@ -1,4 +1,4 @@
-import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 /* ---------------- 图标 ---------------- */
 const PATHS: Record<string, React.ReactNode> = {
@@ -177,6 +177,71 @@ export function Modal({
       </div>
       <button className="modal-backdrop" onClick={onClose} aria-label="关闭" />
     </div>
+  );
+}
+
+/* ---------------- 二次确认（替代 window.confirm 这类 WebView 自带弹窗） ---------------- */
+export interface ConfirmOptions {
+  title?: string;
+  okText?: string;
+  /** 危险操作：确认按钮用红色 */
+  danger?: boolean;
+}
+
+type ConfirmRequest = ConfirmOptions & { text: string };
+
+let confirmSink: ((req: ConfirmRequest | null) => void) | null = null;
+let confirmResolve: ((ok: boolean) => void) | null = null;
+
+/** 用应用内的弹层做二次确认，避免 WebView 的原生 confirm 对话框 */
+export function confirmDialog(text: string, opts: ConfirmOptions = {}): Promise<boolean> {
+  if (!confirmSink) return Promise.resolve(window.confirm(text));
+  return new Promise<boolean>((resolve) => {
+    confirmResolve = resolve;
+    confirmSink?.({ text, ...opts });
+  });
+}
+
+/** 挂在应用根部，全局只需要一个 */
+export function ConfirmHost() {
+  const [req, setReq] = useState<ConfirmRequest | null>(null);
+
+  useEffect(() => {
+    confirmSink = setReq;
+    return () => {
+      confirmSink = null;
+    };
+  }, []);
+
+  const close = (ok: boolean) => {
+    const fn = confirmResolve;
+    confirmResolve = null;
+    setReq(null);
+    fn?.(ok);
+  };
+
+  if (!req) return null;
+  return (
+    <Modal
+      title={req.title ?? '请确认'}
+      onClose={() => close(false)}
+      footer={
+        <>
+          <button className="btn btn-ghost btn-sm" onClick={() => close(false)}>
+            取消
+          </button>
+          <button
+            className={`btn btn-sm ${req.danger ? 'btn-error' : 'btn-primary'}`}
+            onClick={() => close(true)}
+            autoFocus
+          >
+            {req.okText ?? '确定'}
+          </button>
+        </>
+      }
+    >
+      <p className="text-sm text-base-content/80 whitespace-pre-wrap leading-relaxed">{req.text}</p>
+    </Modal>
   );
 }
 

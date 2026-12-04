@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { bridge, isDesktop } from './lib/bridge';
-import { Icon, ToastProvider } from './components/ui';
+import { ConfirmHost, Icon, ToastProvider } from './components/ui';
 import Login from './pages/Login';
 import Dashboard from './pages/Dashboard';
 import Sites from './pages/Sites';
@@ -27,7 +27,32 @@ const TITLES: Record<string, string> = {
   settings: '设置',
 };
 
+/** 屏蔽 WebView 自带的右键菜单与拖拽导航（输入框保留原生菜单，便于复制/粘贴） */
+function useNativeUiGuard() {
+  useEffect(() => {
+    const onContextMenu = (e: MouseEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (el && el.closest('input, textarea, [contenteditable="true"]')) return;
+      e.preventDefault();
+    };
+    const stopDrag = (e: DragEvent) => {
+      // 避免把文件拖进窗口时 WebView 直接跳转到本地文件
+      e.preventDefault();
+    };
+    document.addEventListener('contextmenu', onContextMenu);
+    document.addEventListener('dragover', stopDrag);
+    document.addEventListener('drop', stopDrag);
+    return () => {
+      document.removeEventListener('contextmenu', onContextMenu);
+      document.removeEventListener('dragover', stopDrag);
+      document.removeEventListener('drop', stopDrag);
+    };
+  }, []);
+}
+
 function Shell() {
+  useNativeUiGuard();
+
   const [me, setMe] = useState<Me | null>(null);
   const [booted, setBooted] = useState(false);
   const [page, setPage] = useState('dashboard');
@@ -173,6 +198,7 @@ export default function App() {
   return (
     <ToastProvider>
       <Shell />
+      <ConfirmHost />
     </ToastProvider>
   );
 }
