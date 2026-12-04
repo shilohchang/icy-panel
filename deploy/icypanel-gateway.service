@@ -27,7 +27,9 @@ ReadWritePaths=/opt/icypanel/data /opt/icypanel/pki
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true
-RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+# 必须带上 AF_NETLINK：Node/Fastify 启动时用 os.networkInterfaces()（libuv 走 netlink）
+# 打印监听地址，缺了它会直接 EAFNOSUPPORT 退出（syscall: uv_interface_addresses）
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
 LockPersonality=true
 # 必须为 false：V8 启动时要 mprotect(PROT_EXEC) 管理 JIT 内存，
 # 开启 MemoryDenyWriteExecute 会让 Node 在 Isolate 初始化阶段直接 trap
