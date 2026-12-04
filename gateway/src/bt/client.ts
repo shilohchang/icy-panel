@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { spawn } from 'node:child_process';
 import http from 'node:http';
 import https from 'node:https';
 import { config } from '../config.js';
@@ -159,11 +160,58 @@ class BtClient {
   }
 
   /**
+   * 本地桥接：直接调用面板自己的 Python 接口（deploy/bt-bridge.py）。
+   * 适用于网关与面板同机、且面板 HTTP API 门禁无法通过（11.x 对回环/非浏览器来源
+   * 一律返回伪装 404）的场景。
+   */
+  private execBridge(pathname: string, params: BtParams): Promise<BtResult> {
+    const started = Date.now();
+    const action = String(params.action ?? '');
+    const clean: Record<string, string> = {};
+    for (const [k, v] of Object.entries(params)) {
+      if (v === undefined || v === null) continue;
+      clean[k] = String(v);
+    }
+    const payload = JSON.stringify({ module: pathname, action, params: clean });
+
+    return new Promise<BtResult>((resolve, reject) => {
+      const child = spawn(config.bt.python, [config.bt.bridge], { stdio: ['pipe', 'pipe', 'pipe'] });
+      let out = '';
+      let err = '';
+      child.stdout.on('data', (d) => (out += d));
+      child.stderr.on('data', (d) => (err += d));
+      child.on('error', (e) => {
+        this.lastError = `桥接启动失败：${e.message}`;
+        reject(new BtError(`${this.lastError}（检查 BT_PYTHON 与 BT_BRIDGE）`, 502));
+      });
+      child.on('close', () => {
+        let raw: any;
+        try {
+          raw = JSON.parse(out);
+        } catch {
+          this.lastError = '桥接输出不是 JSON';
+          reject(new BtError(`桥接输出不是 JSON：${(out || err || '空输出').slice(0, 300)}`, 502));
+          return;
+        }
+        if (raw && typeof raw === 'object' && raw.status === false) {
+          this.lastError = String(raw.msg ?? '桥接调用失败');
+        } else {
+          this.lastError = null;
+          this.lastOkAt = Date.now();
+        }
+        resolve({ raw, ms: Date.now() - started });
+      });
+      child.stdin.end(payload);
+    });
+  }
+
+  /**
    * 调用面板接口，pathname 形如 /system，action 通过参数传入。
-   * 11.x 首次请求会先被登录门禁挡一次（伪装 404 / -8888）并下发会话 Cookie，
-   * 这里自动用新 Cookie 重放一次。
+   * 配了 BT_BRIDGE 时走本地桥接，否则走 HTTP API（首次被登录门禁挡一次时会带
+   * 响应下发的 Cookie 自动重放）。
    */
   async call(pathname: string, params: BtParams = {}, timeoutMs = config.bt.timeoutMs): Promise<BtResult> {
+    if (config.bt.bridge) return this.execBridge(pathname, params);
     let lastErr: unknown;
     for (let attempt = 0; attempt < 2; attempt += 1) {
       try {
@@ -181,7 +229,9 @@ class BtClient {
   health() {
     return {
       baseUrl: config.bt.baseUrl,
-      configured: Boolean(config.bt.apiSk),
+      configured: Boolean(config.bt.apiSk) || Boolean(config.bt.bridge),
+      /** 非空表示走本地桥接而非 HTTP API */
+      bridge: config.bt.bridge || null,
       lastOkAt: this.lastOkAt,
       lastError: this.lastError,
     };

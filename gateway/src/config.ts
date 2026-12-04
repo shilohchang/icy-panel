@@ -94,6 +94,14 @@ export const config = {
     /** 面板走自签名证书时置 true（仅建议用于 127.0.0.1 回环） */
     insecure: bool('BT_INSECURE', false),
     timeoutMs: num('BT_TIMEOUT_MS', 20000),
+    /**
+     * 与面板同机部署时，直接调用面板自己的 Python 接口（deploy/bt-bridge.py），
+     * 绕开 9.x/11.x 的 HTTP 登录门禁（回环地址与非浏览器 UA 会被伪装成 404）。
+     * 留空则走 HTTP API。
+     */
+    bridge: str('BT_BRIDGE', ''),
+    /** 运行桥接脚本的解释器（面板自带的 Python 环境） */
+    python: str('BT_PYTHON', '/www/server/panel/pyenv/bin/python'),
     /** 面板根地址是否为 https */
     get isHttps() {
       return this.baseUrl.startsWith('https://');
@@ -136,6 +144,11 @@ export function assertRuntimeConfig() {
   if (!existsSync(config.tls.cert)) problems.push(`缺少服务端证书：${config.tls.cert}`);
   if (!existsSync(config.tls.key)) problems.push(`缺少服务端私钥：${config.tls.key}`);
   if (!existsSync(config.tls.ca)) problems.push(`缺少客户端根 CA：${config.tls.ca}`);
-  if (!config.bt.apiSk) problems.push('缺少 BT_API_SK（宝塔面板 → 设置 → API 接口 → 接口密钥）');
+  if (!config.bt.apiSk && !config.bt.bridge) {
+    problems.push('缺少 BT_API_SK（面板 → 设置 → API 接口 → 接口密钥），或配置 BT_BRIDGE 使用本地桥接');
+  }
+  if (config.bt.bridge && !existsSync(config.bt.bridge)) {
+    problems.push(`BT_BRIDGE 指向的桥接脚本不存在：${config.bt.bridge}`);
+  }
   return problems;
 }
