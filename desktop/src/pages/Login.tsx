@@ -35,6 +35,10 @@ function saveLastUser(u: LastUser) {
   localStorage.setItem(LAST_USER_KEY, JSON.stringify(u));
 }
 
+function mmss(total: number) {
+  return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
+}
+
 export default function Login({ onLogin }: { onLogin: () => void }) {
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   const [dev, setDev] = useState<DeviceStatus | null>(null);
@@ -51,16 +55,32 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [showCfg, setShowCfg] = useState(false);
   const [cfgUrl, setCfgUrl] = useState('');
   const [cfgInsecure, setCfgInsecure] = useState(true);
+  // 登录页自带的 passkey 二维码（页面一打开就出票）
+  const [loginQr, setLoginQr] = useState<{ ticket: string; url: string } | null>(null);
+  const [loginLeft, setLoginLeft] = useState(180);
+  const [loginState, setLoginState] = useState<'idle' | 'loading' | 'waiting' | 'expired' | 'error'>('idle');
+  const [showScan, setShowScan] = useState(false);
   const poll = useRef<number | null>(null);
   const tick = useRef<number | null>(null);
+  const loginPoll = useRef<number | null>(null);
+  const loginTick = useRef<number | null>(null);
   const onLoginRef = useRef(onLogin);
   onLoginRef.current = onLogin;
+  const bound = dev?.authorized === true;
+  const phoneHost = loginQr ? unreachableForPhone(loginQr.url) : '';
 
   function stopTimers() {
     if (poll.current) window.clearInterval(poll.current);
     if (tick.current) window.clearInterval(tick.current);
     poll.current = null;
     tick.current = null;
+  }
+
+  function stopLoginTimers() {
+    if (loginPoll.current) window.clearInterval(loginPoll.current);
+    if (loginTick.current) window.clearInterval(loginTick.current);
+    loginPoll.current = null;
+    loginTick.current = null;
   }
 
   useEffect(() => {
@@ -94,6 +114,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     void listenPasskeyResult((approved) => {
       setBusy('');
       if (!approved) return;
+      stopLoginTimers();
       void (async () => {
         await refreshDevice();
         onLoginRef.current();
@@ -131,6 +152,97 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       await refreshDevice();
     } catch (e) {
       setErr((e as Error).message);
+    }
+  }
+
+  /** 登录二维码的倒计时 + 票据轮询 */
+  function runLoginTimers(ticket: string, seconds: number) {
+    stopLoginTimers();
+    setLoginLeft(seconds);
+
+    loginTick.current = window.setInterval(() => {
+      setLoginLeft((n) => {
+        if (n <= 1) {
+          stopLoginTimers();
+          setLoginState('expired');
+          return 0;
+        }
+        return n - 1;
+      });
+    }, 1000);
+
+    loginPoll.current = window.setInterval(async () => {
+      try {
+        const r = await bridge.pollLogin(ticket);
+        if (r?.status === 'approved') {
+          stopLoginTimers();
+          await refreshDevice();
+          onLoginRef.current();
+        } else if (r?.status === 'expired') {
+          stopLoginTimers();
+          setLoginState('expired');
+        }
+      } catch {
+        /* 网络抖动时继续轮询 */
+      }
+    }, 2000);
+  }
+
+  /** 向网关申请票据并展示二维码（登录页默认就是这一步） */
+  async function startLoginQr() {
+    setErr('');
+    setLoginState('loading');
+    if (!isDesktop) {
+      // 浏览器演示模式：仅展示占位二维码
+      setLoginQr({ ticket: 'demo', url: 'https://panel.example.com:8443/auth?ticket=demo' });
+      setLoginLeft(180);
+      setLoginState('waiting');
+      return;
+    }
+    try {
+      const r = await bridge.passkeyTicket();
+      if (r?.ok !== true) {
+        setLoginState('error');
+        setErr(r?.error?.message ?? '无法生成登录二维码');
+        return;
+      }
+      setLoginQr({ ticket: r.ticket, url: r.url });
+      setLoginState('waiting');
+      runLoginTimers(r.ticket, r.expiresIn ?? 180);
+    } catch (e) {
+      setLoginState('error');
+      setErr((e as Error).message);
+    }
+  }
+
+  // 已绑定设备一进入登录页就出码
+  useEffect(() => {
+    if (loading || !bound || view !== 'login') return;
+    void startLoginQr();
+    return stopLoginTimers;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [loading, bound, view]);
+
+  /** Windows Hello：弹出系统对话框，在对话框/浏览器里用本机通行密钥确认 */
+  async function loginWithHello() {
+    setErr('');
+    if (!isDesktop) {
+      demoBridge.setSession(true);
+      demoBridge.setBound(true);
+      onLogin();
+      return;
+    }
+    if (!loginQr) {
+      setErr('二维码尚未就绪，请稍候重试');
+      return;
+    }
+    setBusy('hello');
+    try {
+      await bridge.passkeyDialog(loginQr.ticket, loginQr.url, loginLeft);
+    } catch (e) {
+      setErr((e as Error).message);
+    } finally {
+      setBusy('');
     }
   }
 
@@ -248,35 +360,11 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     }
   }
 
-  /**
-   * 点击登录：弹出系统对话框展示 passkey 二维码。
-   * 手机扫码或在本机浏览器用 Windows Hello 确认都行，结果由对话框回传。
-   */
-  async function openPasskeyDialog() {
-    setErr('');
-    if (!isDesktop) {
-      demoBridge.setSession(true);
-      demoBridge.setBound(true);
-      onLogin();
-      return;
-    }
-    setBusy('passkey');
-    try {
-      const r = await bridge.passkeyTicket();
-      if (r?.ok !== true) {
-        setErr(r?.error?.message ?? '无法发起登录');
-        setBusy('');
-        return;
-      }
-      await bridge.passkeyDialog(r.ticket, r.url, r.expiresIn ?? 180);
-    } catch (e) {
-      setErr((e as Error).message);
-      setBusy('');
-    }
-  }
-
   async function switchAccount() {
     if (!window.confirm('解绑当前设备并切换账号？')) return;
+    stopLoginTimers();
+    setLoginQr(null);
+    setLoginState('idle');
     await bridge.deviceReset();
     localStorage.removeItem(LAST_USER_KEY);
     setLastUser(null);
@@ -285,7 +373,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     setView('activate');
   }
 
-  const bound = dev?.authorized === true;
   const displayName = lastUser?.displayName || lastUser?.username || 'ICY-Panel管理';
 
   if (loading) {
@@ -308,61 +395,89 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       <div className="flex-1 flex flex-col items-center px-5 pb-5">
         {view === 'login' ? (
           <>
-            <div className="pt-7">
-              {bound && lastUser ? (
-                <div className="avatar avatar-placeholder">
-                  <div className="w-20 rounded-xl bg-primary text-primary-content">
-                    <span className="text-2xl font-medium">{displayName.slice(0, 1)}</span>
+            {/* 默认落地页：passkey 二维码 + 两种确认方式 */}
+            <div className="pt-5 w-full flex flex-col items-center">
+              {bound ? (
+                loginState === 'loading' ? (
+                  <div className="h-44 grid place-items-center">
+                    <span className="loading loading-spinner loading-sm text-primary" />
                   </div>
-                </div>
+                ) : (
+                  <>
+                    <div className="relative p-2.5 bg-white rounded-xl border border-base-300">
+                      <QrImage text={loginQr?.url ?? ''} size={158} />
+                      {loginState === 'expired' && (
+                        <div className="absolute inset-0 rounded-xl bg-base-100/95 grid place-items-center content-center gap-1.5">
+                          <span className="text-[11px] text-base-content/60">二维码已过期</span>
+                          <button className="btn btn-xs" onClick={startLoginQr}>
+                            刷新
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    <div className="mt-2 text-[11px] text-base-content/50 tabular-nums">
+                      {loginState === 'expired' ? '已失效' : `二维码 ${mmss(loginLeft)} 后失效`}
+                    </div>
+                  </>
+                )
               ) : (
-                <div className="avatar avatar-placeholder">
-                  <div className="w-20 rounded-xl bg-base-200 text-base-content/25">
-                    <Icon name="user" size={32} />
+                <div className="flex flex-col items-center gap-2 pt-6 pb-4">
+                  <div className="w-20 h-20 rounded-xl bg-base-200 grid place-items-center text-base-content/25">
+                    <Icon name="key" size={30} />
                   </div>
+                  <p className="text-xs text-base-content/50 text-center leading-relaxed">
+                    这台设备还没有绑定账号
+                    <br />
+                    请先完成激活
+                  </p>
                 </div>
               )}
             </div>
 
-            <h1 className="mt-6 text-base font-medium truncate max-w-full">{bound && lastUser ? displayName : 'ICY-Panel管理'}</h1>
-
             <div className="flex-1" />
 
             <button
-              className="btn btn-primary btn-block h-11 min-h-11 text-sm rounded-xl"
-              disabled={busy !== ''}
-              onClick={bound ? openPasskeyDialog : () => setView('activate')}
+              className="btn btn-outline btn-block h-11 min-h-11 text-sm rounded-xl"
+              disabled={!bound || busy !== '' || loginState === 'expired'}
+              onClick={() => setShowScan(true)}
             >
-              {busy === 'passkey' ? <span className="loading loading-spinner loading-sm" /> : '登录'}
+              <Icon name="scan" size={15} />
+              手机扫码
             </button>
 
-            <div className="flex items-center justify-center h-8 mt-2 text-xs">
-              {bound ? (
+            <button
+              className="btn btn-primary btn-block h-11 min-h-11 text-sm rounded-xl mt-2"
+              disabled={!bound || busy !== ''}
+              onClick={loginWithHello}
+            >
+              {busy === 'hello' ? (
+                <span className="loading loading-spinner loading-sm" />
+              ) : (
                 <>
+                  <Icon name="key" size={15} />
+                  使用 Windows Hello 登录
+                </>
+              )}
+            </button>
+
+            <div className="flex items-center justify-center h-9 mt-1">
+              <button
+                className="btn btn-ghost btn-xs text-[11px] font-normal text-base-content/60 px-1"
+                onClick={() => setView('activate')}
+              >
+                激活新账号
+              </button>
+              {bound && (
+                <>
+                  <span className="mx-2 h-3 w-px bg-base-300" />
                   <button
-                    className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs"
+                    className="btn btn-ghost btn-xs text-[11px] font-normal text-base-content/60 px-1"
                     onClick={switchAccount}
                     disabled={busy !== ''}
                   >
                     切换账号
                   </button>
-                  <span className="mx-2 h-3.5 w-px bg-base-300" />
-                  <button
-                    className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs"
-                    onClick={openPasskeyDialog}
-                    disabled={busy !== ''}
-                  >
-                    扫码登录
-                  </button>
-                  <span className="mx-2 h-3.5 w-px bg-base-300" />
-                  <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs" onClick={() => setView('activate')}>
-                    激活新账号
-                  </button>
                 </>
-              ) : (
-                <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs" onClick={() => setView('activate')}>
-                  激活新账号
-                </button>
               )}
             </div>
           </>
@@ -437,6 +552,40 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           </div>
         )}
       </div>
+
+      {showScan && loginQr && (
+        <Modal
+          title="手机扫码登录"
+          onClose={() => setShowScan(false)}
+          footer={
+            <>
+              <button className="btn btn-ghost btn-sm" onClick={startLoginQr} disabled={loginState === 'loading'}>
+                刷新
+              </button>
+              <button className="btn btn-sm" onClick={() => setShowScan(false)}>
+                关闭
+              </button>
+            </>
+          }
+        >
+          <div className="flex flex-col items-center gap-2.5">
+            <div className="p-2.5 bg-white rounded-xl border border-base-300">
+              <QrImage text={loginQr.url} size={150} />
+            </div>
+            <p className="text-xs text-base-content/70">请使用手机自带相机扫描二维码</p>
+            <p className="text-[11px] text-base-content/40 tabular-nums">
+              {loginState === 'expired' ? '二维码已过期，请点「刷新」' : `${mmss(loginLeft)} 后失效`}
+            </p>
+            {phoneHost && (
+              <p className="text-[11px] text-warning text-center leading-relaxed">
+                二维码地址是 {phoneHost}，手机访问不到；
+                <br />
+                请改用「使用 Windows Hello 登录」
+              </p>
+            )}
+          </div>
+        </Modal>
+      )}
 
       {blocked && (
         <Modal
