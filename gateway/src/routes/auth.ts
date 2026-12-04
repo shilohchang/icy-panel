@@ -621,6 +621,10 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     // Windows Hello 确认页走一次性随机端口：票据用完/超时即关，页面上不再暴露在固定端口
     const fallbackUrl = `${config.webauthn.origin}/auth?ticket=${encodeURIComponent(ticket)}`;
     const port = await openHelloPort(ticket, config.auth.ticketSeconds * 1000 + 30_000);
+    req.log.info(
+      { ticket: ticket.slice(0, 6), helloPort: port ?? 0 },
+      port ? '已为本次登录开启一次性确认页端口' : '未启用一次性端口，使用固定端口',
+    );
     return {
       ok: true,
       ticket,
