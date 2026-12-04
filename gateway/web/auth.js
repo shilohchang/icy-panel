@@ -98,11 +98,15 @@
   }
 
   function prettyError(err) {
-    var name = err && err.name;
-    if (name === 'NotAllowedError') return '操作被取消或超时，请重试';
-    if (name === 'InvalidStateError') return '该设备上已存在这个通行密钥';
-    if (name === 'SecurityError') return '当前页面不是安全来源，通行密钥不可用';
-    return (err && err.message) || '未知错误';
+    var name = (err && err.name) || '';
+    if (name === 'NotAllowedError') {
+      return '已取消或超时。若系统没有弹出 Windows Hello，请先在「设置 → 账户 → 登录选项」里添加 PIN 或指纹，再回到本页重试';
+    }
+    if (name === 'InvalidStateError') return '这个账号在本机已经有通行密钥了，直接点「登录」即可；要重建请先在设置里删掉旧的那把';
+    if (name === 'SecurityError') return '当前页面不是安全来源（证书不受信任 / 域名不匹配），通行密钥不可用';
+    if (name === 'NotSupportedError') return '当前设备或浏览器不支持所需的通行密钥类型，请改用「手机扫码」';
+    if (name === 'AbortError') return '操作被浏览器中断，请重试';
+    return (name ? name + '：' : '') + ((err && err.message) || '未知错误');
   }
 
   function busy(btn, text) {

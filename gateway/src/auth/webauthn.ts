@@ -49,6 +49,8 @@ export async function registrationOptions(user: { id: string; username: string; 
     userName: user.username,
     userDisplayName: user.displayName,
     attestationType: 'none',
+    /** 默认 60s，太短；Windows Hello 首次创建要等系统弹窗，放宽到 120s */
+    timeout: 120_000,
     excludeCredentials: existing.map((c) => ({ id: c.id, transports: c.transports as any })),
     authenticatorSelection: {
       residentKey: 'preferred',
@@ -79,6 +81,8 @@ export async function verifyRegistration(flow: Flow, response: any, origins?: st
 export async function authenticationOptions(creds: { id: string; transports: string[] }[]) {
   return generateAuthenticationOptions({
     rpID: config.webauthn.rpId,
+    /** 同上：放宽到 120s，避免用户在系统弹窗里多等一下就被判超时 */
+    timeout: 120_000,
     allowCredentials: creds.map((c) => ({ id: c.id, transports: c.transports as any })),
     userVerification: 'preferred',
   });
