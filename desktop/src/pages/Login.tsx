@@ -56,7 +56,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [cfgUrl, setCfgUrl] = useState('');
   const [cfgInsecure, setCfgInsecure] = useState(true);
   // 登录页自带的 passkey 二维码（页面一打开就出票）
-  const [loginQr, setLoginQr] = useState<{ ticket: string; url: string } | null>(null);
+  const [loginQr, setLoginQr] = useState<{ ticket: string; url: string; claimSecret?: string } | null>(null);
   const [loginLeft, setLoginLeft] = useState(180);
   const [loginState, setLoginState] = useState<'idle' | 'loading' | 'waiting' | 'expired' | 'error'>('idle');
   const [helloHint, setHelloHint] = useState('');
@@ -154,8 +154,12 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     }
   }
 
-  /** 登录二维码的倒计时 + 票据轮询 */
-  function runLoginTimers(ticket: string, seconds: number) {
+  /**
+   * 二维码的倒计时 + 轮询。
+   * - 已绑定设备：拿登录票据（mTLS），确认后直接进控制台；
+   * - 未绑定设备：拿绑定票据（公开接口），确认后网关签发证书，本机随之登录。
+   */
+  function runLoginTimers(ticket: string, seconds: number, claimSecret?: string) {
     stopLoginTimers();
     setLoginLeft(seconds);
 
@@ -172,7 +176,9 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
     loginPoll.current = window.setInterval(async () => {
       try {
-        const r = await bridge.pollLogin(ticket);
+        const r = claimSecret
+          ? await bridge.activatePoll(ticket, claimSecret)
+          : await bridge.pollLogin(ticket);
         if (r?.status === 'approved') {
           stopLoginTimers();
           await refreshDevice();
@@ -187,7 +193,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     }, 2000);
   }
 
-  /** 向网关申请票据并展示二维码（登录页默认就是这一步） */
+  /** 进入登录页就出码：已绑定用登录票据，未绑定用「扫码绑定」票据 */
   async function startLoginQr() {
     setErr('');
     setHelloHint('');
@@ -200,24 +206,25 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       return;
     }
     try {
-      const r = await bridge.passkeyTicket();
+      const r = bound ? await bridge.passkeyTicket() : await bridge.scanStart('IcyPanel 客户端');
       if (r?.ok !== true) {
         setLoginState('error');
-        setErr(r?.error?.message ?? '无法生成登录二维码');
+        setErr(r?.error?.message ?? '无法生成二维码');
         return;
       }
-      setLoginQr({ ticket: r.ticket, url: r.url });
+      const url: string = r.url ?? r.qrUrl ?? '';
+      setLoginQr({ ticket: r.ticket, url, claimSecret: r.claimSecret });
       setLoginState('waiting');
-      runLoginTimers(r.ticket, r.expiresIn ?? 180);
+      runLoginTimers(r.ticket, r.expiresIn ?? 180, r.claimSecret);
     } catch (e) {
       setLoginState('error');
       setErr((e as Error).message);
     }
   }
 
-  // 已绑定设备一进入登录页就出码
+  // 登录页一打开就出码（绑定/登录两条路都走这里）
   useEffect(() => {
-    if (loading || !bound || view !== 'login') return;
+    if (loading || view !== 'login') return;
     void startLoginQr();
     return stopLoginTimers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -402,41 +409,30 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           <>
             {/* 默认落地页：passkey 二维码 + 两种确认方式 */}
             <div className="pt-5 w-full flex flex-col items-center">
-              {bound ? (
-                loginState === 'loading' ? (
-                  <div className="h-44 grid place-items-center">
-                    <span className="loading loading-spinner loading-sm text-primary" />
-                  </div>
-                ) : (
-                  <>
-                    <div className="relative p-2.5 bg-white rounded-xl border border-base-300">
-                      <QrImage text={loginQr?.url ?? ''} size={158} />
-                      {loginState === 'expired' && (
-                        <div className="absolute inset-0 rounded-xl bg-base-100/95 grid place-items-center content-center gap-1.5">
-                          <span className="text-[11px] text-base-content/60">二维码已过期</span>
-                          <button className="btn btn-xs" onClick={startLoginQr}>
-                            刷新
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                    <p className="mt-2.5 text-[11px] text-base-content/60 text-center px-1">请使用手机自带相机扫描二维码</p>
-                    <div className="mt-1 text-[11px] text-base-content/40 tabular-nums text-center px-1">
-                      {loginState === 'expired' ? '已失效' : helloHint || `${mmss(loginLeft)} 后失效`}
-                    </div>
-                  </>
-                )
-              ) : (
-                <div className="flex flex-col items-center gap-2 pt-6 pb-4">
-                  <div className="w-20 h-20 rounded-xl bg-base-200 grid place-items-center text-base-content/25">
-                    <Icon name="key" size={30} />
-                  </div>
-                  <p className="text-xs text-base-content/50 text-center leading-relaxed">
-                    这台设备还没有绑定账号
-                    <br />
-                    请先完成激活
-                  </p>
+              {loginState === 'loading' ? (
+                <div className="h-44 grid place-items-center">
+                  <span className="loading loading-spinner loading-sm text-primary" />
                 </div>
+              ) : (
+                <>
+                  <div className="relative p-2.5 bg-white rounded-xl border border-base-300">
+                    <QrImage text={loginQr?.url ?? ''} size={158} />
+                    {loginState === 'expired' && (
+                      <div className="absolute inset-0 rounded-xl bg-base-100/95 grid place-items-center content-center gap-1.5">
+                        <span className="text-[11px] text-base-content/60">二维码已过期</span>
+                        <button className="btn btn-xs" onClick={startLoginQr}>
+                          刷新
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                  <p className="mt-2.5 text-[11px] text-base-content/60 text-center px-1">
+                    {bound ? '请使用手机自带相机扫描二维码' : '用手机扫码即可绑定这台电脑'}
+                  </p>
+                  <div className="mt-1 text-[11px] text-base-content/40 tabular-nums text-center px-1">
+                    {loginState === 'expired' ? '已失效' : helloHint || `${mmss(loginLeft)} 后失效`}
+                  </div>
+                </>
               )}
             </div>
 
@@ -444,7 +440,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
             <button
               className="btn btn-primary btn-block h-11 min-h-11 text-sm rounded-xl"
-              disabled={!bound || busy !== ''}
+              disabled={!bound || !loginQr || busy !== ''}
               onClick={loginWithHello}
             >
               {busy === 'hello' ? (

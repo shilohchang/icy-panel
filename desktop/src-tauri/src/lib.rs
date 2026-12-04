@@ -226,6 +226,16 @@ async fn activate_start(app: AppHandle, code: String, label: Option<String>) -> 
     call(&app, "POST", "/activate/start", Some(body), None).await
 }
 
+/// 新设备自助扫码绑定：不需要激活码，手机用已有通行密钥确认后为本机签发证书。
+/// 出票接口不要求客户端证书，因此全新安装的客户端也能拿到二维码。
+#[tauri::command]
+async fn scan_start(app: AppHandle, label: Option<String>) -> Result<Value, String> {
+    let body = json!({
+        "label": label.unwrap_or_else(|| "IcyPanel 客户端".to_string()),
+    });
+    call(&app, "POST", "/auth/scan/begin", Some(body), None).await
+}
+
 /// 轮询激活结果；通过后保存证书并自动持有会话令牌
 #[tauri::command]
 async fn activate_poll(
@@ -521,6 +531,7 @@ pub fn run() {
             device_status,
             enroll,
             activate_start,
+            scan_start,
             activate_poll,
             device_reset,
             begin_login,

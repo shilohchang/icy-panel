@@ -134,6 +134,8 @@ export function migrate() {
   ensureColumn('tickets', 'kind', "TEXT NOT NULL DEFAULT 'login'");
   ensureColumn('tickets', 'claim_hash', "TEXT NOT NULL DEFAULT ''");
   ensureColumn('tickets', 'payload', "TEXT NOT NULL DEFAULT ''");
+  // 设备绑定的来源 IP（扫码绑定新设备时要展示旧设备信息）
+  ensureColumn('devices', 'ip', "TEXT NOT NULL DEFAULT ''");
 
   // 首次启动：创建默认管理员占位（尚无通行密钥，需用一次性邀请码注册）
   const hasAdmin = one<{ c: number }>('SELECT COUNT(*) AS c FROM users WHERE role = ?', 'admin');

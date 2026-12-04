@@ -34,6 +34,10 @@ export const bridge = {
   activateStart(code: string, label?: string): Promise<any> {
     return isDesktop ? call('activate_start', { code, label }) : demoBridge.activateStart(code);
   },
+  /** 新设备自助扫码绑定：无需激活码，返回 { ticket, claimSecret, qrUrl } */
+  scanStart(label?: string): Promise<any> {
+    return isDesktop ? call('scan_start', { label }) : demoBridge.activateStart('demo');
+  },
   activatePoll(ticket: string, claimSecret: string): Promise<any> {
     return isDesktop ? call('activate_poll', { ticket, claimSecret }) : demoBridge.activatePoll();
   },

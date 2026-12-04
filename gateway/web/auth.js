@@ -145,9 +145,23 @@
     });
   }
 
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+
+  function fmtTime(ts) {
+    var d = new Date(ts);
+    if (!ts || isNaN(d.getTime())) return '未知';
+    function p(n) {
+      return (n < 10 ? '0' : '') + n;
+    }
+    return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+  }
+
   /* ---------------- 断言（登录 / 确认） ---------------- */
-  async function getAssertion(beginPath, extra) {
-    var begin = await post(beginPath, extra);
+  async function getAssertionFrom(begin) {
     var options = begin.options;
     var publicKey = Object.assign({}, options, {
       challenge: b64uToBuf(options.challenge),
@@ -172,6 +186,10 @@
         },
       },
     };
+  }
+
+  async function getAssertion(beginPath, extra) {
+    return getAssertionFrom(await post(beginPath, extra));
   }
 
   /* ---------------- 模式 1：电脑上注册通行密钥 ---------------- */
@@ -268,6 +286,11 @@
       setHead('这个二维码已失效', prettyError(e), '');
       return;
     }
+    if (info.userless) {
+      modeScanBind();
+      return;
+    }
+
     who(info.displayName, info.username);
 
     if (info.hasPasskey) {
@@ -344,6 +367,104 @@
         '如需在电脑上直接用 Windows Hello，可在设置中再添加一把',
       ]);
     }
+  }
+
+  /* 模式 3b：新设备自助扫码绑定（票里没有账号，先输入用户名） */
+  function modeScanBind() {
+    setHead(
+      '绑定这台电脑',
+      '输入要登录的账号，然后用手机上已有的通行密钥确认。',
+      '绑定成功后，发起请求的电脑会自动登录。'
+    );
+
+    var field = document.createElement('div');
+    field.className = 'field';
+    var input = document.createElement('input');
+    input.type = 'text';
+    input.id = 'usernameInput';
+    input.placeholder = '账号（例如 admin）';
+    input.autocomplete = 'username';
+    input.spellcheck = false;
+    field.appendChild(input);
+    $('extra').appendChild(field);
+
+    addButton('下一步', async function () {
+      var btn = this;
+      clearMsg();
+      var username = input.value.trim();
+      if (!username) {
+        showMsg('请输入账号', 'err');
+        return;
+      }
+      busy(btn, '查询中…');
+      try {
+        var begin = await post('/activate/confirm/begin', { ticket: activate, username: username });
+        idle(btn, '下一步');
+        field.style.display = 'none';
+        $('actions').innerHTML = '';
+        renderBindConfirm(begin, username);
+      } catch (e) {
+        showMsg(prettyError(e), 'err');
+        idle(btn, '下一步');
+      }
+    });
+  }
+
+  function renderBindConfirm(begin, username) {
+    who(begin.displayName, begin.username);
+    var devices = begin.devices || [];
+
+    if (devices.length) {
+      var box = document.createElement('div');
+      box.className = 'warn';
+      var rows = devices
+        .slice(0, 3)
+        .map(function (d) {
+          return '<div class="row">' + esc(d.label || '未命名设备') + ' · 绑定时间 ' + fmtTime(d.boundAt) + ' · IP ' + esc(d.ip || '未知') + '</div>';
+        })
+        .join('');
+      box.innerHTML =
+        '当前账号已与其他设备绑定：' +
+        rows +
+        '<div class="row" style="margin-top:8px">若将账号与当前设备绑定，上面这些设备会被自动解绑。</div>';
+      $('extra').appendChild(box);
+    }
+
+    setHead(
+      '确认绑定这台电脑',
+      '用手机上已有的通行密钥确认身份，随后会为发起请求的电脑签发设备证书。',
+      ''
+    );
+
+    addButton('使用通行密钥确认', async function () {
+      var btn = this;
+      clearMsg();
+      busy(btn, '请在手机上确认…');
+      try {
+        var r = await getAssertionFrom(begin);
+        await post('/activate/confirm/complete', {
+          ticket: activate,
+          username: username,
+          flowId: r.flowId,
+          response: r.response,
+        });
+        done('设备已绑定', '请回到电脑上的 IcyPanel 客户端，它会自动登录。', [
+          '已为发起请求的电脑签发设备证书',
+          devices.length ? '该账号原有的设备已自动解绑' : '此后可用手机扫码或本机通行密钥登录',
+        ]);
+      } catch (e) {
+        showMsg(prettyError(e), 'err');
+        idle(btn, '重新确认');
+      }
+    });
+
+    addButton(
+      '换个账号',
+      function () {
+        window.location.reload();
+      },
+      { ghost: true }
+    );
   }
 
   /* ---------------- 入口 ---------------- */

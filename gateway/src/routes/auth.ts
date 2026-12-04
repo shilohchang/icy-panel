@@ -13,6 +13,8 @@ import {
   createTicket,
   credentialsOfUser,
   deviceByFingerprint,
+  devicesOfUser,
+  revokeDevice,
   findInvite,
   findTicket,
   findUserById,
@@ -99,6 +101,7 @@ async function issueForTicket(t: TicketRow, user: UserRow, ip: string) {
       }
     })(),
     expiresAt: issued.notAfter,
+    ip,
   });
 
   const token = await signSession(toSessionUser(user), issued.fingerprint);
@@ -290,6 +293,42 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     };
   });
 
+  /**
+   * 新设备自助扫码绑定：不需要激活码，也不要求本机已有证书。
+   * 手机用「已有的通行密钥」确认后，网关按该账号签发设备证书（旧设备自动解绑）。
+   */
+  app.post('/auth/scan/begin', async (req) => {
+    if (!config.enroll.enabled) throw forbidden('网关已关闭自助绑定，请联系管理员签发激活码');
+    const ip = clientIp(req);
+    rateLimit(ip, 'scan-begin', 10);
+
+    const body = z.object({ label: z.string().max(64).optional() }).parse(req.body ?? {});
+    purgeTickets();
+
+    const ticket = randomBytes(24).toString('base64url');
+    const claimSecret = randomBytes(32).toString('base64url');
+    createTicket({
+      id: randomUUID(),
+      ticket,
+      kind: 'activate',
+      userId: null,
+      claimHash: sha256(claimSecret),
+      payload: JSON.stringify({ label: body.label ?? '扫码绑定设备', scan: true }),
+      ip,
+      expiresAt: Date.now() + config.auth.ticketSeconds * 1000,
+    });
+
+    writeAudit({ ip, op: 'auth.scan.begin', ok: true, detail: '生成扫码绑定票据（无需激活码）' });
+
+    return {
+      ok: true,
+      ticket,
+      claimSecret,
+      expiresIn: config.auth.ticketSeconds,
+      qrUrl: `${config.webauthn.origin}/auth?activate=${encodeURIComponent(ticket)}`,
+    };
+  });
+
   /** 手机扫码后读取基本信息（不泄露账号以外内容） */
   app.post('/activate/info', async (req) => {
     const ip = clientIp(req);
@@ -299,7 +338,11 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     if (!t || t.kind !== 'activate') throw badRequest('二维码无效或已失效');
     if (t.expires_at < Date.now()) throw badRequest('二维码已过期，请在电脑上重新生成');
     const user = t.user_id ? findUserById(t.user_id) : undefined;
-    if (!user) throw badRequest('账号不存在');
+    if (!user) {
+      if (t.user_id) throw badRequest('账号不存在');
+      // 新设备自助扫码：票里没有账号，由手机端输入用户名后再确认
+      return { ok: true, status: t.status, userless: true };
+    }
     return {
       ok: true,
       status: t.status,
@@ -352,24 +395,49 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post('/activate/confirm/begin', async (req) => {
     const ip = clientIp(req);
     rateLimit(ip, 'activate-confirm', 10);
-    const body = z.object({ ticket: z.string().min(16).max(128) }).parse(req.body ?? {});
-    const { user } = ticketUser(body.ticket);
+    const body = z
+      .object({
+        ticket: z.string().min(16).max(128),
+        /** 仅自助扫码的票需要：票里没有账号，由手机端指定 */
+        username: z.string().min(2).max(32).regex(/^[a-zA-Z0-9_.-]+$/).optional(),
+      })
+      .parse(req.body ?? {});
+    const { user } = bindTicket(body.ticket, body.username);
     const creds = credentialsOfUser(user.id);
     if (!creds.length) throw badRequest('该账号尚未绑定通行密钥');
     const options = await authenticationOptions(
       creds.map((c) => ({ id: c.cred_id, transports: JSON.parse(c.transports || '[]') })),
     );
     const flow = putFlow({ kind: 'login', challenge: options.challenge, userId: user.id, username: user.username });
-    return { ok: true, flowId: flow.id, options };
+
+    // 告知手机端：该账号当前已绑定的设备（绑定新设备会把这些旧设备自动解绑）
+    const devices = devicesOfUser(user.id)
+      .filter((d) => !d.revoked)
+      .map((d) => ({ label: d.label || '未命名设备', boundAt: d.created_at, ip: d.ip || '' }));
+
+    return {
+      ok: true,
+      flowId: flow.id,
+      options,
+      username: user.username,
+      displayName: user.display_name || user.username,
+      devices,
+    };
   });
 
   app.post('/activate/confirm/complete', async (req) => {
     const body = z
-      .object({ ticket: z.string().min(16).max(128), flowId: z.string().uuid(), response: z.any() })
+      .object({
+        ticket: z.string().min(16).max(128),
+        flowId: z.string().uuid(),
+        response: z.any(),
+        username: z.string().min(2).max(32).regex(/^[a-zA-Z0-9_.-]+$/).optional(),
+      })
       .parse(req.body ?? {});
     const ip = clientIp(req);
-    const { ticket, user } = ticketUser(body.ticket);
+    const { ticket, user } = bindTicket(body.ticket, body.username);
     const flow = takeFlow(body.flowId, 'login');
+    if (flow.userId !== user.id) throw forbidden('票据与账号不匹配');
     const responseId = String((body.response as any)?.id ?? '');
     const cred = credentialsOfUser(user.id).find((c) => c.cred_id === responseId);
     if (!cred) throw unauthorized('通行密钥不匹配');
@@ -381,8 +449,32 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     });
     one('UPDATE credentials SET counter = ?, last_used_at = ? WHERE cred_id = ?', newCounter, Date.now(), cred.cred_id);
     touchLogin(user.id);
+
+    // 自助扫码绑定：一个账号同一时间只保留一台已绑定设备，绑定新设备即解绑旧的
+    let unbound = 0;
+    if (!ticket.user_id) {
+      for (const d of devicesOfUser(user.id)) {
+        if (d.revoked) continue;
+        revokeDevice(d.id);
+        unbound += 1;
+      }
+      if (unbound > 0) {
+        writeAudit({
+          userId: user.id,
+          username: user.username,
+          role: user.role,
+          ip,
+          op: 'auth.device.unbind',
+          ok: true,
+          detail: `扫码绑定新设备，自动解绑 ${unbound} 台旧设备`,
+        });
+      }
+      one('UPDATE tickets SET user_id = ? WHERE ticket = ?', user.id, ticket.ticket);
+      ticket.user_id = user.id;
+    }
+
     await issueForTicket(ticket, user, ip);
-    return { ok: true };
+    return { ok: true, unbound };
   });
 
   /** 客户端轮询领取证书（必须持有 claimSecret） */
@@ -617,5 +709,29 @@ function ticketUser(ticket: string): { ticket: TicketRow; user: UserRow } {
   const user = t.user_id ? findUserById(t.user_id) : undefined;
   if (!user) throw badRequest('账号不存在');
   if (user.status !== 'active') throw forbidden('账号已停用');
+  return { ticket: t, user };
+}
+
+/**
+ * 扫码绑定用的票据解析：
+ * - 激活码开出的票自带账号；
+ * - 新设备自助扫码（/auth/scan/begin）开出的票没有账号，由手机端输入用户名后解析。
+ */
+function bindTicket(ticket: string, username?: string): { ticket: TicketRow; user: UserRow } {
+  const t = findTicket(ticket);
+  if (!t || t.kind !== 'activate') throw badRequest('二维码无效或已失效');
+  if (t.expires_at < Date.now()) throw badRequest('二维码已过期，请在电脑上重新生成');
+  if (t.status === 'approved') throw badRequest('该二维码已使用');
+
+  if (t.user_id) {
+    const user = findUserById(t.user_id);
+    if (!user) throw badRequest('账号不存在');
+    if (user.status !== 'active') throw forbidden('账号已停用');
+    return { ticket: t, user };
+  }
+
+  if (!username) throw badRequest('请输入要绑定的账号');
+  const user = findUserByName(username.trim());
+  if (!user || user.status !== 'active') throw unauthorized('账号不存在或已停用');
   return { ticket: t, user };
 }

@@ -23,6 +23,8 @@ export interface DeviceRow {
   revoked: number;
   created_at: number;
   last_seen_at: number | null;
+  /** 绑定时来源 IP（旧库可能为空） */
+  ip: string;
 }
 
 export interface CredentialRow {
@@ -113,9 +115,10 @@ export const addDevice = (d: {
   subject: string;
   label: string;
   expiresAt: number;
+  ip?: string;
 }) =>
   run(
-    'INSERT INTO devices (id, user_id, fingerprint, serial, subject, label, expires_at, revoked, created_at) VALUES (?,?,?,?,?,?,?,0,?)',
+    'INSERT INTO devices (id, user_id, fingerprint, serial, subject, label, expires_at, revoked, created_at, ip) VALUES (?,?,?,?,?,?,?,0,?,?)',
     d.id,
     d.userId,
     d.fingerprint,
@@ -124,6 +127,7 @@ export const addDevice = (d: {
     d.label,
     d.expiresAt,
     Date.now(),
+    d.ip ?? '',
   );
 export const revokeDevice = (id: string) => run('UPDATE devices SET revoked = 1 WHERE id = ?', id);
 export const touchDevice = (fingerprint: string) =>
