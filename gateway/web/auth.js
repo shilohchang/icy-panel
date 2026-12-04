@@ -11,6 +11,8 @@
   var reg = qs.get('reg');
   var ticket = qs.get('ticket');
   var activate = qs.get('activate');
+  /** auto=1：客户端点「使用 Windows Hello 登录」时带上，省掉这次点击，直接唤起系统弹窗 */
+  var auto = qs.get('auto') === '1';
 
   var $ = function (id) { return document.getElementById(id); };
   var msgBox = $('msg');
@@ -221,10 +223,9 @@
       return;
     }
 
-    addButton('使用通行密钥登录', async function () {
+    async function doLogin(btn) {
       clearMsg();
-      var btn = this;
-      busy(btn, '请在系统弹窗中确认…');
+      if (btn) busy(btn, '请在系统弹窗中确认…');
       try {
         var r = await getAssertion('/auth/login/begin', { username: info.username });
         var res = await post('/auth/login/complete', r);
@@ -234,10 +235,28 @@
           '若客户端没有反应，请返回客户端点击「我已完成」',
         ]);
       } catch (e) {
+        if (!btn && e && e.name === 'NotAllowedError') {
+          // 自动唤起被浏览器拦下（需要一次用户手势），退回手动按钮
+          setHead('确认身份并登录', 'IcyPanel 客户端正在等待授权，完成后会自动进入。', '');
+          showMsg('浏览器要求先点一下按钮才能唤起通行密钥，请点下方按钮', 'err');
+          return;
+        }
         showMsg(prettyError(e), 'err');
-        idle(btn, '使用通行密钥登录');
+        if (btn) idle(btn, '使用通行密钥登录');
       }
+    }
+
+    addButton('使用通行密钥登录', function () {
+      return doLogin(this);
     });
+
+    if (auto) {
+      // 客户端点「使用 Windows Hello 登录」直接打开本页，这里自动唤起系统弹窗
+      setHead('正在唤起系统弹窗', '请在 Windows Hello 弹窗中确认身份。', '');
+      setTimeout(function () {
+        doLogin(null);
+      }, 150);
+    }
   }
 
   /* ---------------- 模式 3：手机扫码激活设备 ---------------- */

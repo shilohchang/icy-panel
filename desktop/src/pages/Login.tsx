@@ -60,6 +60,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [loginLeft, setLoginLeft] = useState(180);
   const [loginState, setLoginState] = useState<'idle' | 'loading' | 'waiting' | 'expired' | 'error'>('idle');
   const [showScan, setShowScan] = useState(false);
+  const [helloHint, setHelloHint] = useState('');
   const poll = useRef<number | null>(null);
   const tick = useRef<number | null>(null);
   const loginPoll = useRef<number | null>(null);
@@ -191,6 +192,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   /** 向网关申请票据并展示二维码（登录页默认就是这一步） */
   async function startLoginQr() {
     setErr('');
+    setHelloHint('');
     setLoginState('loading');
     if (!isDesktop) {
       // 浏览器演示模式：仅展示占位二维码
@@ -223,7 +225,10 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [loading, bound, view]);
 
-  /** Windows Hello：弹出系统对话框，在对话框/浏览器里用本机通行密钥确认 */
+  /**
+   * Windows Hello：直接交给系统浏览器。
+   * 页面带 auto=1，加载后自动唤起 Windows Hello 弹窗，客户端这边继续轮询票据。
+   */
   async function loginWithHello() {
     setErr('');
     if (!isDesktop) {
@@ -238,7 +243,9 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     }
     setBusy('hello');
     try {
-      await bridge.passkeyDialog(loginQr.ticket, loginQr.url, loginLeft);
+      const target = `${loginQr.url}${loginQr.url.includes('?') ? '&' : '?'}auto=1`;
+      await bridge.openExternal(target);
+      setHelloHint('已在浏览器打开，请在系统弹窗中确认');
     } catch (e) {
       setErr((e as Error).message);
     } finally {
@@ -415,8 +422,8 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                         </div>
                       )}
                     </div>
-                    <div className="mt-2 text-[11px] text-base-content/50 tabular-nums">
-                      {loginState === 'expired' ? '已失效' : `二维码 ${mmss(loginLeft)} 后失效`}
+                    <div className="mt-2 text-[11px] text-base-content/50 tabular-nums text-center px-1">
+                      {loginState === 'expired' ? '已失效' : helloHint || `二维码 ${mmss(loginLeft)} 后失效`}
                     </div>
                   </>
                 )
