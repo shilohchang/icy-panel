@@ -59,7 +59,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [loginQr, setLoginQr] = useState<{ ticket: string; url: string } | null>(null);
   const [loginLeft, setLoginLeft] = useState(180);
   const [loginState, setLoginState] = useState<'idle' | 'loading' | 'waiting' | 'expired' | 'error'>('idle');
-  const [showScan, setShowScan] = useState(false);
   const [helloHint, setHelloHint] = useState('');
   const poll = useRef<number | null>(null);
   const tick = useRef<number | null>(null);
@@ -68,7 +67,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const onLoginRef = useRef(onLogin);
   onLoginRef.current = onLogin;
   const bound = dev?.authorized === true;
-  const phoneHost = loginQr ? unreachableForPhone(loginQr.url) : '';
 
   function stopTimers() {
     if (poll.current) window.clearInterval(poll.current);
@@ -422,8 +420,9 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                         </div>
                       )}
                     </div>
-                    <div className="mt-2 text-[11px] text-base-content/50 tabular-nums text-center px-1">
-                      {loginState === 'expired' ? '已失效' : helloHint || `二维码 ${mmss(loginLeft)} 后失效`}
+                    <p className="mt-2.5 text-[11px] text-base-content/60 text-center px-1">请使用手机自带相机扫描二维码</p>
+                    <div className="mt-1 text-[11px] text-base-content/40 tabular-nums text-center px-1">
+                      {loginState === 'expired' ? '已失效' : helloHint || `${mmss(loginLeft)} 后失效`}
                     </div>
                   </>
                 )
@@ -444,16 +443,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
             <div className="flex-1" />
 
             <button
-              className="btn btn-outline btn-block h-11 min-h-11 text-sm rounded-xl"
-              disabled={!bound || busy !== '' || loginState === 'expired'}
-              onClick={() => setShowScan(true)}
-            >
-              <Icon name="scan" size={15} />
-              手机扫码
-            </button>
-
-            <button
-              className="btn btn-primary btn-block h-11 min-h-11 text-sm rounded-xl mt-2"
+              className="btn btn-primary btn-block h-11 min-h-11 text-sm rounded-xl"
               disabled={!bound || busy !== ''}
               onClick={loginWithHello}
             >
@@ -559,40 +549,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           </div>
         )}
       </div>
-
-      {showScan && loginQr && (
-        <Modal
-          title="手机扫码登录"
-          onClose={() => setShowScan(false)}
-          footer={
-            <>
-              <button className="btn btn-ghost btn-sm" onClick={startLoginQr} disabled={loginState === 'loading'}>
-                刷新
-              </button>
-              <button className="btn btn-sm" onClick={() => setShowScan(false)}>
-                关闭
-              </button>
-            </>
-          }
-        >
-          <div className="flex flex-col items-center gap-2.5">
-            <div className="p-2.5 bg-white rounded-xl border border-base-300">
-              <QrImage text={loginQr.url} size={150} />
-            </div>
-            <p className="text-xs text-base-content/70">请使用手机自带相机扫描二维码</p>
-            <p className="text-[11px] text-base-content/40 tabular-nums">
-              {loginState === 'expired' ? '二维码已过期，请点「刷新」' : `${mmss(loginLeft)} 后失效`}
-            </p>
-            {phoneHost && (
-              <p className="text-[11px] text-warning text-center leading-relaxed">
-                二维码地址是 {phoneHost}，手机访问不到；
-                <br />
-                请改用「使用 Windows Hello 登录」
-              </p>
-            )}
-          </div>
-        </Modal>
-      )}
 
       {blocked && (
         <Modal
