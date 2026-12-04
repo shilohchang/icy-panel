@@ -57,11 +57,12 @@ export async function registrationOptions(user: { id: string; username: string; 
   });
 }
 
-export async function verifyRegistration(flow: Flow, response: any) {
+export async function verifyRegistration(flow: Flow, response: any, origins?: string[]) {
   const result = await verifyRegistrationResponse({
     response,
     expectedChallenge: flow.challenge,
-    expectedOrigin: config.webauthn.origin,
+    // 页面可能来自一次性随机端口，允许的 origin 由调用方一并传入
+    expectedOrigin: origins?.length ? origins : config.webauthn.origin,
     expectedRPID: config.webauthn.rpId,
     requireUserVerification: false,
   });
@@ -87,11 +88,16 @@ export async function verifyAuthentication(
   flow: Flow,
   response: any,
   cred: { id: string; publicKey: string; counter: number; transports: string },
+  origins?: string[],
 ) {
   const result = await verifyAuthenticationResponse({
     response,
     expectedChallenge: flow.challenge,
-    expectedOrigin: config.webauthn.origin,
+    /**
+     * WebAuthn 的 origin 是「协议+域名+端口」，一次性随机端口会让浏览器上报
+     * https://域名:3xxxx，因此这里必须同时接受主 origin 与本次的临时 origin。
+     */
+    expectedOrigin: origins?.length ? origins : config.webauthn.origin,
     expectedRPID: config.webauthn.rpId,
     requireUserVerification: false,
     credential: {

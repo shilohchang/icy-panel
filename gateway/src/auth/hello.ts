@@ -80,6 +80,9 @@ function proxy(req: IncomingMessage, res: ServerResponse, pathname: string) {
           // 最后一步 /auth/desktop/complete 需要用登录返回的 Bearer 令牌，
           // 页面是从临时端口发请求的，这里必须原样转发
           ...(req.headers.authorization ? { authorization: String(req.headers.authorization) } : {}),
+          // 告诉主端口「页面实际是从哪个 origin 发起的」，WebAuthn 校验要用
+          'x-icypanel-origin': `https://${String(req.headers.host ?? `127.0.0.1:${config.port}`)}`,
+          ...(req.headers.origin ? { origin: String(req.headers.origin) } : {}),
         },
       },
       (up) => {
@@ -176,6 +179,25 @@ export function closeHelloPort(ticket: string) {
 /** 进程退出前全部关掉 */
 export function closeAllHelloPorts() {
   for (const ticket of [...sessions.keys()]) closeHelloPort(ticket);
+}
+
+/**
+ * 判断某个 origin 是否属于本网关的一次性端口（同域名 + 落在允许区间）。
+ * 用于 WebAuthn 校验时额外放行本次的临时 origin。
+ */
+export function isHelloOrigin(origin: string): boolean {
+  const range = parseRange(config.hello.range);
+  if (!range || !origin) return false;
+  try {
+    const u = new URL(origin);
+    const base = new URL(config.webauthn.origin);
+    if (u.protocol !== base.protocol) return false;
+    if (u.hostname !== base.hostname) return false;
+    const port = Number(u.port || (u.protocol === 'https:' ? 443 : 80));
+    return port >= range[0] && port <= range[1];
+  } catch {
+    return false;
+  }
 }
 
 /** 把 origin 的端口换成临时端口 */

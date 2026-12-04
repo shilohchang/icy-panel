@@ -28,7 +28,7 @@ import {
   type UserRow,
 } from '../store.js';
 import { issueClientCert, normalizeFingerprint } from '../pki/index.js';
-import { closeHelloPort, helloUrl, openHelloPort } from '../auth/hello.js';
+import { closeHelloPort, helloUrl, isHelloOrigin, openHelloPort } from '../auth/hello.js';
 import { one, run } from '../db.js';
 import {
   authenticationOptions,
@@ -217,7 +217,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
   app.post('/auth/register/complete', async (req) => {
     const body = z.object({ flowId: z.string().uuid(), response: z.any() }).parse(req.body ?? {});
     const flow = takeFlow(body.flowId, 'register');
-    const cred = await verifyRegistration(flow, body.response);
+    const cred = await verifyRegistration(flow, body.response, allowedOrigins(req));
     if (!cred.credId) throw badRequest('注册信息不完整');
     addCredential({
       id: randomUUID(),
@@ -377,7 +377,7 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const { ticket, user } = ticketUser(body.ticket);
     const flow = takeFlow(body.flowId, 'register');
     if (flow.userId !== user.id) throw forbidden('票据与账号不匹配');
-    const cred = await verifyRegistration(flow, body.response);
+    const cred = await verifyRegistration(flow, body.response, allowedOrigins(req));
     addCredential({
       id: randomUUID(),
       userId: user.id,
@@ -442,12 +442,17 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const responseId = String((body.response as any)?.id ?? '');
     const cred = credentialsOfUser(user.id).find((c) => c.cred_id === responseId);
     if (!cred) throw unauthorized('通行密钥不匹配');
-    const { newCounter } = await verifyAuthentication(flow, body.response, {
-      id: cred.cred_id,
-      publicKey: cred.public_key,
-      counter: cred.counter,
-      transports: cred.transports,
-    });
+    const { newCounter } = await verifyAuthentication(
+      flow,
+      body.response,
+      {
+        id: cred.cred_id,
+        publicKey: cred.public_key,
+        counter: cred.counter,
+        transports: cred.transports,
+      },
+      allowedOrigins(req),
+    );
     one('UPDATE credentials SET counter = ?, last_used_at = ? WHERE cred_id = ?', newCounter, Date.now(), cred.cred_id);
     touchLogin(user.id);
 
@@ -559,12 +564,17 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       writeAudit({ userId: user.id, username: user.username, role: user.role, ip, op: 'auth.login', ok: false, detail: '未知凭据' });
       throw unauthorized('通行密钥不匹配');
     }
-    const { newCounter } = await verifyAuthentication(flow, body.response, {
-      id: cred.cred_id,
-      publicKey: cred.public_key,
-      counter: cred.counter,
-      transports: cred.transports,
-    });
+    const { newCounter } = await verifyAuthentication(
+      flow,
+      body.response,
+      {
+        id: cred.cred_id,
+        publicKey: cred.public_key,
+        counter: cred.counter,
+        transports: cred.transports,
+      },
+      allowedOrigins(req),
+    );
     one('UPDATE credentials SET counter = ?, last_used_at = ? WHERE cred_id = ?', newCounter, Date.now(), cred.cred_id);
     touchLogin(user.id);
 
@@ -724,6 +734,20 @@ function ticketUser(ticket: string): { ticket: TicketRow; user: UserRow } {
   if (!user) throw badRequest('账号不存在');
   if (user.status !== 'active') throw forbidden('账号已停用');
   return { ticket: t, user };
+}
+
+/**
+ * WebAuthn 允许的 origin。
+ * 页面可能来自一次性随机端口（那时代理会带上 x-icypanel-origin），
+ * 浏览器的 clientDataJSON.origin 是「协议+域名+端口」，必须把它一并放行。
+ */
+function allowedOrigins(req: { headers: Record<string, unknown> }): string[] {
+  const list = [config.webauthn.origin];
+  for (const raw of [req.headers['x-icypanel-origin'], req.headers.origin]) {
+    const value = String(raw ?? '');
+    if (value && isHelloOrigin(value)) list.push(value);
+  }
+  return [...new Set(list)];
 }
 
 /**
