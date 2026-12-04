@@ -8,6 +8,10 @@ export default defineConfig({
   server: {
     port: 5173,
     strictPort: true,
+    // Rust 编译产物会被链接锁定，不能让 vite 监视 src-tauri（否则 dev 时报 EBUSY）
+    watch: {
+      ignored: ['**/src-tauri/**'],
+    },
   },
   build: {
     target: 'chrome105',

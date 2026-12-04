@@ -1,21 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
-import { bridge, isDesktop } from '../lib/bridge';
+import { bridge, isDesktop, listenPasskeyResult } from '../lib/bridge';
 import { demoBridge } from '../lib/demo';
 import { Icon, Modal } from '../components/ui';
 import { QrImage } from '../components/QrCode';
+import { unreachableForPhone } from '../lib/url';
 import type { AppConfig, DeviceStatus } from '../lib/types';
 
-type QrSession =
-  | {
-      kind: 'activate';
-      ticket: string;
-      claimSecret: string;
-      url: string;
-      username?: string;
-      displayName?: string;
-      hasPasskey?: boolean;
-    }
-  | { kind: 'login'; ticket: string; url: string };
+interface QrSession {
+  ticket: string;
+  claimSecret: string;
+  url: string;
+  username?: string;
+  displayName?: string;
+  hasPasskey?: boolean;
+}
 
 interface LastUser {
   username: string;
@@ -37,18 +35,6 @@ function saveLastUser(u: LastUser) {
   localStorage.setItem(LAST_USER_KEY, JSON.stringify(u));
 }
 
-/** 手机不可能打开的地址：回环与裸 IP（WebAuthn 也不允许用 IP 当 rpId） */
-function unreachableForPhone(url: string): string {
-  try {
-    const host = new URL(url).hostname;
-    if (['localhost', '127.0.0.1', '::1', '[::1]'].includes(host)) return host;
-    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(host)) return host;
-    return '';
-  } catch {
-    return url;
-  }
-}
-
 export default function Login({ onLogin }: { onLogin: () => void }) {
   const [cfg, setCfg] = useState<AppConfig | null>(null);
   const [dev, setDev] = useState<DeviceStatus | null>(null);
@@ -59,7 +45,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [code, setCode] = useState('');
   const [lastUser, setLastUser] = useState<LastUser | null>(() => readLastUser());
   const [qr, setQr] = useState<QrSession | null>(null);
-  const [blocked, setBlocked] = useState<'activate' | 'login' | null>(null);
+  const [blocked, setBlocked] = useState(false);
   const [qrStatus, setQrStatus] = useState<'pending' | 'expired'>('pending');
   const [left, setLeft] = useState(180);
   const [showCfg, setShowCfg] = useState(false);
@@ -67,6 +53,8 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   const [cfgInsecure, setCfgInsecure] = useState(true);
   const poll = useRef<number | null>(null);
   const tick = useRef<number | null>(null);
+  const onLoginRef = useRef(onLogin);
+  onLoginRef.current = onLogin;
 
   function stopTimers() {
     if (poll.current) window.clearInterval(poll.current);
@@ -97,6 +85,27 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       }
     })();
     return stopTimers;
+  }, []);
+
+  // 系统登录对话框关闭后回传结果：确认成功则直接进入控制台
+  useEffect(() => {
+    let off: (() => void) | null = null;
+    let alive = true;
+    void listenPasskeyResult((approved) => {
+      setBusy('');
+      if (!approved) return;
+      void (async () => {
+        await refreshDevice();
+        onLoginRef.current();
+      })();
+    }).then((fn) => {
+      if (alive) off = fn;
+      else fn();
+    });
+    return () => {
+      alive = false;
+      off?.();
+    };
   }, []);
 
   async function refreshDevice() {
@@ -144,10 +153,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
     poll.current = window.setInterval(async () => {
       try {
-        const done =
-          session.kind === 'activate'
-            ? await bridge.activatePoll(session.ticket, session.claimSecret)
-            : await bridge.pollLogin(session.ticket);
+        const done = await bridge.activatePoll(session.ticket, session.claimSecret);
         if (done?.status === 'approved') {
           stopTimers();
           setQr(null);
@@ -178,7 +184,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     if (!isDesktop) {
       const r = await demoBridge.activateStart(code.trim());
       startQrPolling({
-        kind: 'activate',
         ticket: r.ticket,
         claimSecret: r.claimSecret,
         url: r.qrUrl,
@@ -196,11 +201,10 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
         return;
       }
       if (unreachableForPhone(r.qrUrl)) {
-        setBlocked('activate');
+        setBlocked(true);
         return;
       }
       startQrPolling({
-        kind: 'activate',
         ticket: r.ticket,
         claimSecret: r.claimSecret,
         url: r.qrUrl,
@@ -244,7 +248,11 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
     }
   }
 
-  async function loginWithPc() {
+  /**
+   * 点击登录：弹出系统对话框展示 passkey 二维码。
+   * 手机扫码或在本机浏览器用 Windows Hello 确认都行，结果由对话框回传。
+   */
+  async function openPasskeyDialog() {
     setErr('');
     if (!isDesktop) {
       demoBridge.setSession(true);
@@ -252,43 +260,17 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       onLogin();
       return;
     }
-    setBusy('pc-login');
+    setBusy('passkey');
     try {
-      const r = await bridge.beginLogin(true);
+      const r = await bridge.passkeyTicket();
       if (r?.ok !== true) {
         setErr(r?.error?.message ?? '无法发起登录');
+        setBusy('');
         return;
       }
-      startQrPolling({ kind: 'login', ticket: r.ticket, url: r.url });
+      await bridge.passkeyDialog(r.ticket, r.url, r.expiresIn ?? 180);
     } catch (e) {
       setErr((e as Error).message);
-    } finally {
-      setBusy('');
-    }
-  }
-
-  async function loginWithPhone() {
-    setErr('');
-    if (!isDesktop) {
-      demoBridge.setSession(true);
-      onLogin();
-      return;
-    }
-    setBusy('qr-login');
-    try {
-      const r = await bridge.beginLogin(false);
-      if (r?.ok !== true) {
-        setErr(r?.error?.message ?? '无法生成二维码');
-        return;
-      }
-      if (unreachableForPhone(r.url)) {
-        setBlocked('login');
-        return;
-      }
-      startQrPolling({ kind: 'login', ticket: r.ticket, url: r.url });
-    } catch (e) {
-      setErr((e as Error).message);
-    } finally {
       setBusy('');
     }
   }
@@ -317,60 +299,68 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
   return (
     <div className="h-screen flex flex-col bg-base-100 select-none overflow-hidden">
       {/* 设置入口（窗口的最小化/关闭交给系统标题栏，不自绘） */}
-      <div className="h-12 shrink-0 flex items-center justify-end px-3">
+      <div className="h-10 shrink-0 flex items-center justify-end px-3">
         <button className="btn btn-ghost btn-sm btn-square" onClick={() => setShowCfg(true)} aria-label="设置">
-          <Icon name="sliders" size={16} />
+          <Icon name="sliders" size={15} />
         </button>
       </div>
 
-      <div className="flex-1 flex flex-col items-center px-7 pb-7">
+      <div className="flex-1 flex flex-col items-center px-5 pb-5">
         {view === 'login' ? (
           <>
-            <div className="pt-8">
+            <div className="pt-7">
               {bound && lastUser ? (
                 <div className="avatar avatar-placeholder">
-                  <div className="w-32 rounded-2xl bg-primary text-primary-content">
-                    <span className="text-4xl font-medium">{displayName.slice(0, 1)}</span>
+                  <div className="w-20 rounded-xl bg-primary text-primary-content">
+                    <span className="text-2xl font-medium">{displayName.slice(0, 1)}</span>
                   </div>
                 </div>
               ) : (
                 <div className="avatar avatar-placeholder">
-                  <div className="w-32 rounded-2xl bg-base-200 text-base-content/25">
-                    <Icon name="user" size={44} />
+                  <div className="w-20 rounded-xl bg-base-200 text-base-content/25">
+                    <Icon name="user" size={32} />
                   </div>
                 </div>
               )}
             </div>
 
-            <h1 className="mt-12 text-xl font-medium truncate max-w-full">{bound && lastUser ? displayName : 'ICY-Panel管理'}</h1>
+            <h1 className="mt-6 text-base font-medium truncate max-w-full">{bound && lastUser ? displayName : 'ICY-Panel管理'}</h1>
 
             <div className="flex-1" />
 
             <button
-              className="btn btn-primary btn-block h-14 min-h-14 text-base rounded-xl"
+              className="btn btn-primary btn-block h-11 min-h-11 text-sm rounded-xl"
               disabled={busy !== ''}
-              onClick={bound ? loginWithPc : () => setView('activate')}
+              onClick={bound ? openPasskeyDialog : () => setView('activate')}
             >
-              {busy === 'pc-login' ? <span className="loading loading-spinner loading-sm" /> : '登录'}
+              {busy === 'passkey' ? <span className="loading loading-spinner loading-sm" /> : '登录'}
             </button>
 
-            <div className="flex items-center justify-center h-10 mt-3 text-base">
+            <div className="flex items-center justify-center h-8 mt-2 text-xs">
               {bound ? (
                 <>
-                  <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1" onClick={switchAccount}>
+                  <button
+                    className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs"
+                    onClick={switchAccount}
+                    disabled={busy !== ''}
+                  >
                     切换账号
                   </button>
-                  <span className="mx-3 h-4 w-px bg-base-300" />
-                  <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1" onClick={loginWithPhone}>
+                  <span className="mx-2 h-3.5 w-px bg-base-300" />
+                  <button
+                    className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs"
+                    onClick={openPasskeyDialog}
+                    disabled={busy !== ''}
+                  >
                     扫码登录
                   </button>
-                  <span className="mx-3 h-4 w-px bg-base-300" />
-                  <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1" onClick={() => setView('activate')}>
+                  <span className="mx-2 h-3.5 w-px bg-base-300" />
+                  <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs" onClick={() => setView('activate')}>
                     激活新账号
                   </button>
                 </>
               ) : (
-                <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1" onClick={() => setView('activate')}>
+                <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs" onClick={() => setView('activate')}>
                   激活新账号
                 </button>
               )}
@@ -378,16 +368,16 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
           </>
         ) : (
           <>
-            <div className="pt-8">
+            <div className="pt-7">
               <div className="avatar avatar-placeholder">
-                <div className="w-32 rounded-2xl bg-base-200 text-base-content/25">
-                  <Icon name="scan" size={44} />
+                <div className="w-20 rounded-xl bg-base-200 text-base-content/25">
+                  <Icon name="scan" size={32} />
                 </div>
               </div>
             </div>
 
             <input
-              className="input input-bordered w-full mt-12 text-center font-mono"
+              className="input input-bordered w-full mt-6 text-center font-mono text-sm"
               placeholder="激活码"
               value={code}
               onChange={(e) => setCode(e.target.value)}
@@ -396,17 +386,21 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
             <div className="flex-1" />
 
-            <button className="btn btn-primary btn-block h-12 min-h-12 rounded-xl" disabled={busy !== ''} onClick={activateByQr}>
+            <button className="btn btn-primary btn-block h-10 min-h-10 text-sm rounded-xl" disabled={busy !== ''} onClick={activateByQr}>
               {busy === 'qr' ? <span className="loading loading-spinner loading-sm" /> : '手机扫码激活'}
             </button>
 
-            <div className="flex items-center justify-center h-10 mt-2">
-              <button className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1" disabled={busy !== ''} onClick={activateOnPc}>
+            <div className="flex items-center justify-center h-8 mt-2 text-xs">
+              <button
+                className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs"
+                disabled={busy !== ''}
+                onClick={activateOnPc}
+              >
                 {busy === 'pc' ? <span className="loading loading-spinner loading-sm" /> : '在电脑上激活'}
               </button>
-              <span className="mx-3 h-4 w-px bg-base-300" />
+              <span className="mx-2 h-3.5 w-px bg-base-300" />
               <button
-                className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1"
+                className="btn btn-ghost btn-sm font-normal text-base-content/70 px-1 text-xs"
                 onClick={() => {
                   setErr('');
                   setView('login');
@@ -419,7 +413,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
         )}
 
         {err && (
-          <div className="alert alert-error alert-soft text-xs py-2 px-3 mt-2 w-full">
+          <div className="alert alert-error alert-soft text-xs py-2 px-2.5 mt-2 w-full">
             <span className="truncate">{err}</span>
           </div>
         )}
@@ -447,19 +441,17 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       {blocked && (
         <Modal
           title="手机打不开这个地址"
-          onClose={() => setBlocked(null)}
+          onClose={() => setBlocked(false)}
           footer={
             <>
-              <button className="btn btn-ghost btn-sm" onClick={() => setBlocked(null)}>
+              <button className="btn btn-ghost btn-sm" onClick={() => setBlocked(false)}>
                 取消
               </button>
               <button
                 className="btn btn-primary btn-sm"
                 onClick={() => {
-                  const kind = blocked;
-                  setBlocked(null);
-                  if (kind === 'activate') activateOnPc();
-                  else loginWithPc();
+                  setBlocked(false);
+                  activateOnPc();
                 }}
               >
                 改用电脑
@@ -474,7 +466,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
 
       {qr && (
         <Modal
-          title={qr.kind === 'activate' ? '扫码激活' : '扫码登录'}
+          title="扫码激活"
           onClose={closeQr}
           footer={
             <>
@@ -485,8 +477,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                 className="btn btn-sm"
                 onClick={() => {
                   closeQr();
-                  if (qr.kind === 'activate') activateOnPc();
-                  else loginWithPc();
+                  activateOnPc();
                 }}
               >
                 改用电脑
@@ -504,8 +495,7 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
                     className="btn btn-xs"
                     onClick={() => {
                       closeQr();
-                      if (qr.kind === 'activate') activateByQr();
-                      else loginWithPhone();
+                      activateByQr();
                     }}
                   >
                     重新生成

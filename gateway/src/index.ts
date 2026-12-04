@@ -37,7 +37,13 @@ const app = Fastify({
 });
 
 /* ---------------- mTLS 强制校验 ---------------- */
-const PROTECTED = ['/api', '/auth/register', '/auth/desktop/ticket', '/auth/desktop/poll', '/auth/session'];
+/**
+ * 只保护"客户端自有连接"的路由。
+ * `/auth/register/*` 故意不在这里：它由浏览器发起，而浏览器手里没有设备证书，
+ * 其安全边界是 10 分钟一次性 enrollToken（见 signEnrollToken）。
+ * 同理 `/auth/login/*`、`/activate/*`、`/auth/desktop/complete` 靠票据/令牌而非 mTLS。
+ */
+const PROTECTED = ['/api', '/auth/desktop/ticket', '/auth/desktop/poll', '/auth/session'];
 
 app.addHook('onRequest', async (req, reply) => {
   reply.header('X-Content-Type-Options', 'nosniff');

@@ -12,10 +12,17 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
+
+/// 通行密钥登录对话框的窗口标签（capabilities 里按此标签授权）
+const PASSKEY_WINDOW: &str = "passkey";
+/// 对话框把结果回传给主窗口的事件名
+const PASSKEY_EVENT: &str = "passkey:result";
 
 pub struct AppState {
     token: Mutex<Option<String>>,
+    /// 对话框关闭前写入的结论；由窗口销毁事件取走并转发给主窗口
+    passkey_result: Mutex<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -310,6 +317,91 @@ fn session_alive(state: State<'_, AppState>) -> bool {
     state.token.lock().unwrap().is_some()
 }
 
+/* ---------------- 通行密钥登录（系统对话框） ---------------- */
+
+/// 向网关申请一张登录票据；二维码由客户端渲染，手机或本机浏览器负责确认身份
+#[tauri::command]
+async fn passkey_ticket(app: AppHandle) -> Result<Value, String> {
+    let res = call(&app, "POST", "/auth/desktop/ticket", None, None).await?;
+    if res.get("ok").and_then(|v| v.as_bool()) != Some(true) {
+        return Ok(res);
+    }
+    Ok(json!({
+        "ok": true,
+        "ticket": res.get("ticket").cloned().unwrap_or(Value::Null),
+        "url": res.get("url").cloned().unwrap_or(Value::Null),
+        "expiresIn": res.get("expiresIn").cloned().unwrap_or(json!(180)),
+    }))
+}
+
+/// 弹出独立的系统对话框窗口展示 passkey 二维码。
+/// 窗口挂在主窗口之上（owned window），不进任务栏，关闭后由销毁事件回传结果。
+#[tauri::command]
+fn passkey_dialog(
+    app: AppHandle,
+    ticket: String,
+    url: String,
+    expires_in: Option<u64>,
+) -> Result<(), String> {
+    // 已有一个对话框时直接聚焦，避免重复开窗
+    for (label, win) in app.webview_windows() {
+        if label == PASSKEY_WINDOW {
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+            return Ok(());
+        }
+    }
+
+    let data = json!({
+        "ticket": ticket,
+        "url": url,
+        "expiresIn": expires_in.unwrap_or(180),
+    });
+
+    let mut builder = tauri::WebviewWindowBuilder::new(
+        &app,
+        PASSKEY_WINDOW,
+        tauri::WebviewUrl::App("index.html".into()),
+    )
+    .title("IcyPanel · 通行密钥登录")
+    .inner_size(430.0, 620.0)
+    .min_inner_size(430.0, 620.0)
+    .resizable(false)
+    .maximizable(false)
+    .minimizable(false)
+    .skip_taskbar(true)
+    .center()
+    .focused(true)
+    .initialization_script(format!(
+        "window.__ICYPANEL_PASSKEY__ = {};",
+        serde_json::to_string(&data).map_err(|e| e.to_string())?
+    ));
+
+    if let Some(main) = app.get_webview_window("main") {
+        builder = builder
+            .parent(&main)
+            .map_err(|e| format!("无法挂载登录对话框：{e}"))?;
+    }
+
+    builder
+        .build()
+        .map_err(|e| format!("无法打开登录对话框：{e}"))?;
+    Ok(())
+}
+
+/// 对话框侧调用：记录结论并关闭自己；结果在窗口销毁时转发给主窗口
+#[tauri::command]
+fn passkey_finish(
+    state: State<'_, AppState>,
+    window: tauri::WebviewWindow,
+    approved: bool,
+) -> Result<(), String> {
+    if let Ok(mut slot) = state.passkey_result.lock() {
+        *slot = Some(approved);
+    }
+    window.close().map_err(|e| e.to_string())
+}
+
 /* ---------------- 业务请求（令牌不外泄到前端） ---------------- */
 
 #[tauri::command]
@@ -338,13 +430,13 @@ async fn api(
 
 /* ---------------- 窗口尺寸 ---------------- */
 
-/// 登录界面用竖版小窗（与微信登录窗一致的比例），进入控制台后切成横版
+/// 登录界面用竖版小窗，进入控制台后切成横版
 #[tauri::command]
 fn set_window_mode(app: AppHandle, mode: String) -> Result<(), String> {
     use tauri::{LogicalSize, Size};
     let win = app.get_webview_window("main").ok_or("窗口不存在")?;
     let (w, h, min_w, min_h) = if mode == "login" {
-        (440.0, 640.0, 440.0, 600.0)
+        (320.0, 460.0, 320.0, 440.0)
     } else {
         (1200.0, 800.0, 960.0, 640.0)
     };
@@ -399,6 +491,24 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
             token: Mutex::new(None),
+            passkey_result: Mutex::new(None),
+        })
+        .on_window_event(|window, event| {
+            if window.label() != PASSKEY_WINDOW {
+                return;
+            }
+            if let tauri::WindowEvent::Destroyed = event {
+                let approved = window
+                    .state::<AppState>()
+                    .passkey_result
+                    .lock()
+                    .ok()
+                    .and_then(|mut slot| slot.take())
+                    .unwrap_or(false);
+                let _ = window
+                    .app_handle()
+                    .emit_to("main", PASSKEY_EVENT, json!({ "approved": approved }));
+            }
         })
         .invoke_handler(tauri::generate_handler![
             config_get,
@@ -412,6 +522,9 @@ pub fn run() {
             poll_login,
             logout,
             session_alive,
+            passkey_ticket,
+            passkey_dialog,
+            passkey_finish,
             api,
             set_window_mode,
             close_window,

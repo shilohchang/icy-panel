@@ -8,8 +8,10 @@ desktop/src-tauri/target/
 gateway/.env
 gateway/.env.*
 !gateway/.env.example
-data/
-pki/
+# 只忽略仓库根目录下的运行时目录；
+# 注意不能写成 data/ / pki/，否则会把 gateway/src/pki 这种源码目录一起忽略
+/data/
+/pki/
 *.db
 *.db-wal
 *.db-shm

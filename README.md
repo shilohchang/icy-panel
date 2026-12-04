@@ -46,7 +46,7 @@ icypanel/
 │   ├── scripts/          面板模拟器、冒烟测试
 │   └── cli.ts            初始化 / 建用户 / 发激活码 / 发证书 / 接口探测
 ├── desktop/              Windows 客户端（Tauri 2 + React + TS + Tailwind/daisyUI）
-│   ├── src-tauri/        Rust：mTLS 网络层、令牌保管、系统浏览器唤起
+│   ├── src-tauri/        Rust：mTLS 网络层、令牌保管、通行密钥登录对话框、系统浏览器唤起
 │   └── src/              React 界面：Tailwind 4 + daisyUI 组件（按权限渲染）
 ├── deploy/               systemd 单元、应急 nginx、一键安装脚本
 └── docs/                 架构、权限矩阵、部署手册、宝塔接口对照
