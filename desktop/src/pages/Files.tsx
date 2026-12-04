@@ -10,9 +10,9 @@ interface Entry {
   mtime?: number;
 }
 
-export default function Files({ me }: { me: Me }) {
+export default function Files({ me, initialPath }: { me: Me; initialPath?: string }) {
   const toast = useToast();
-  const [path, setPath] = useState('/www/wwwroot');
+  const [path, setPath] = useState(initialPath || '/www/wwwroot');
   const [dirs, setDirs] = useState<Entry[]>([]);
   const [files, setFiles] = useState<Entry[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,6 +40,11 @@ export default function Files({ me }: { me: Me }) {
       setLoading(false);
     }
   }
+
+  useEffect(() => {
+    if (initialPath && initialPath !== path) setPath(initialPath);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialPath]);
 
   useEffect(() => {
     load(path);

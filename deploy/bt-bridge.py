@@ -103,12 +103,20 @@ def main():
         return fail('面板模块 %s 没有方法 %s' % (module_key, action), 'unsupported_action')
 
     try:
-        # 面板方法普遍依赖 session['version'] / session['login']，
-        # 用 test_request_context 提供一个最小可用的请求上下文
-        with app.test_request_context(module_key, method='POST'):
-            session['version'] = panel_version()
+        # 面板方法普遍依赖 session['version'] / session['login'] 与 g.version，
+        # 用 test_request_context 提供一个最小可用的请求上下文；
+        # data=params 让少数直接读 request.form 的方法也能拿到参数。
+        from flask import g
+
+        with app.test_request_context(module_key, method='POST', data=params):
+            version = panel_version()
+            session['version'] = version
             session['login'] = True
             session['uid'] = 1
+            g.version = version
+            g.is_aes = False
+            g.firebase = ''
+            g.task = ''
             args = public.dict_obj()
             for key, value in params.items():
                 setattr(args, key, value)

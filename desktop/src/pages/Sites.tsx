@@ -3,14 +3,16 @@ import { op, errorText } from '../lib/bridge';
 import { Badge, Empty, Icon, Loading, Modal, Notice, confirmDialog, useToast } from '../components/ui';
 import type { Me, Site } from '../lib/types';
 
-export default function Sites({ me }: { me: Me }) {
+export default function Sites({ me, onOpenDirectory }: { me: Me; onOpenDirectory: (path: string) => void }) {
   const toast = useToast();
   const [rows, setRows] = useState<Site[]>([]);
   const [loading, setLoading] = useState(true);
   const [err, setErr] = useState('');
   const [kw, setKw] = useState('');
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ webname: '', path: '', ps: '' });
+  const [configuring, setConfiguring] = useState<Site | null>(null);
+  const [configForm, setConfigForm] = useState({ ps: '', path: '', type_id: '' });
+  const [form, setForm] = useState({ webname: '', path: '', ps: '', type_id: '', port: '' });
   const [busy, setBusy] = useState('');
   const canManage = me.permissions.includes('site.manage.own');
 
@@ -64,6 +66,8 @@ export default function Sites({ me }: { me: Me }) {
         path: form.path.trim() || undefined,
         ps: form.ps.trim() || undefined,
         type: 'PHP',
+        type_id: form.type_id ? Number(form.type_id) : undefined,
+        port: form.port ? Number(form.port) : undefined,
         ftp: 'false',
         sql: 'false',
       });
@@ -72,7 +76,38 @@ export default function Sites({ me }: { me: Me }) {
       } else {
         toast('已创建', 'ok');
         setCreating(false);
-        setForm({ webname: '', path: '', ps: '' });
+        setForm({ webname: '', path: '', ps: '', type_id: '', port: '' });
+        await load();
+      }
+    } catch (e) {
+      toast((e as Error).message, 'err');
+    } finally {
+      setBusy('');
+    }
+  }
+
+  function openConfig(s: Site) {
+    setConfiguring(s);
+    setConfigForm({ ps: s.ps ?? '', path: s.path ?? '', type_id: '' });
+  }
+
+  async function saveConfig() {
+    const s = configuring;
+    if (!s) return;
+    setBusy(`config:${s.name}`);
+    try {
+      const res = await op.run('site.config', {
+        id: s.id,
+        webname: s.name,
+        ps: configForm.ps.trim(),
+        path: configForm.path.trim() || undefined,
+        type_id: configForm.type_id ? Number(configForm.type_id) : undefined,
+      });
+      if (!res?.ok || res.data?.status === false) {
+        toast(errorText(res, '保存失败'), 'err');
+      } else {
+        toast('配置已保存', 'ok');
+        setConfiguring(null);
         await load();
       }
     } catch (e) {
@@ -147,11 +182,32 @@ export default function Sites({ me }: { me: Me }) {
                           {canManage && (
                             <button
                               className="btn btn-xs btn-ghost"
+                              title="管理网站目录"
+                              disabled={!s.path}
+                              onClick={() => onOpenDirectory(s.path || '/www/wwwroot')}
+                            >
+                              <Icon name="folder" size={12} />
+                            </button>
+                          )}
+                          {canManage && (
+                            <button
+                              className="btn btn-xs btn-ghost"
+                              title="网站配置"
+                              disabled={busy === `config:${s.name}`}
+                              onClick={() => openConfig(s)}
+                            >
+                              <Icon name="sliders" size={12} />
+                            </button>
+                          )}
+                          {canManage && (
+                            <button
+                              className="btn btn-xs btn-ghost"
+                              title={running ? '停用' : '启用'}
                               disabled={busy === s.name}
                               onClick={() =>
                                 act(
                                   running ? 'site.stop' : 'site.start',
-                                  { name: s.name },
+                                  { name: s.name, webname: s.name, id: Number(s.id) || undefined },
                                   running ? '已停止' : '已启动',
                                   s.name,
                                 )
@@ -163,6 +219,7 @@ export default function Sites({ me }: { me: Me }) {
                           {canManage && (
                             <button
                               className="btn btn-xs btn-ghost text-error"
+                              title="删除"
                               disabled={busy === s.name}
                               onClick={async () => {
                                 if (await confirmDialog(`删除 ${s.name}？`, { danger: true, okText: '删除' })) {
@@ -216,8 +273,71 @@ export default function Sites({ me }: { me: Me }) {
             />
           </fieldset>
           <fieldset className="fieldset">
+            <legend className="fieldset-legend">PHP 版本 ID（留空用面板默认）</legend>
+            <input
+              className="input w-full"
+              placeholder="例如 8"
+              value={form.type_id}
+              onChange={(e) => setForm({ ...form, type_id: e.target.value })}
+            />
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">端口（留空用面板默认）</legend>
+            <input
+              className="input w-full"
+              placeholder="80"
+              value={form.port}
+              onChange={(e) => setForm({ ...form, port: e.target.value })}
+            />
+          </fieldset>
+          <fieldset className="fieldset">
             <legend className="fieldset-legend">备注</legend>
             <input className="input w-full" value={form.ps} onChange={(e) => setForm({ ...form, ps: e.target.value })} />
+          </fieldset>
+        </Modal>
+      )}
+
+      {configuring && (
+        <Modal
+          title={`网站配置 · ${configuring.name}`}
+          onClose={() => setConfiguring(null)}
+          footer={
+            <>
+              <button className="btn btn-ghost btn-sm" onClick={() => setConfiguring(null)}>取消</button>
+              <button
+                className="btn btn-primary btn-sm"
+                onClick={saveConfig}
+                disabled={busy === `config:${configuring.name}`}
+              >
+                {busy === `config:${configuring.name}` ? <span className="loading loading-spinner loading-xs" /> : '保存'}
+              </button>
+            </>
+          }
+        >
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">备注</legend>
+            <input
+              className="input w-full"
+              value={configForm.ps}
+              onChange={(e) => setConfigForm({ ...configForm, ps: e.target.value })}
+            />
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">网站根目录</legend>
+            <input
+              className="input w-full font-mono"
+              value={configForm.path}
+              onChange={(e) => setConfigForm({ ...configForm, path: e.target.value })}
+            />
+          </fieldset>
+          <fieldset className="fieldset">
+            <legend className="fieldset-legend">PHP 版本 ID（留空不改）</legend>
+            <input
+              className="input w-full"
+              placeholder="例如 8"
+              value={configForm.type_id}
+              onChange={(e) => setConfigForm({ ...configForm, type_id: e.target.value })}
+            />
           </fieldset>
         </Modal>
       )}

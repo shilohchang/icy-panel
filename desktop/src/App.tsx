@@ -56,6 +56,7 @@ function Shell() {
   const [me, setMe] = useState<Me | null>(null);
   const [booted, setBooted] = useState(false);
   const [page, setPage] = useState('dashboard');
+  const [filesPath, setFilesPath] = useState('/www/wwwroot');
 
   const loadMe = useCallback(async () => {
     try {
@@ -178,9 +179,17 @@ function Shell() {
         <main className="flex-1 overflow-auto p-5">
           <div className="max-w-6xl mx-auto">
             {page === 'dashboard' && <Dashboard me={me} />}
-            {page === 'sites' && <Sites me={me} />}
+            {page === 'sites' && (
+              <Sites
+                me={me}
+                onOpenDirectory={(path) => {
+                  setFilesPath(path);
+                  setPage('files');
+                }}
+              />
+            )}
             {page === 'databases' && <Databases me={me} />}
-            {page === 'files' && <Files me={me} />}
+            {page === 'files' && <Files me={me} initialPath={filesPath} />}
             {page === 'cron' && <Cron me={me} />}
             {page === 'logs' && <Logs me={me} />}
             {page === 'users' && <Users me={me} />}

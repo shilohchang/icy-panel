@@ -139,7 +139,12 @@ export const OPS: OpDef[] = [
     base: 'site.manage',
     ownKind: 'site',
     ownerParam: 'name',
-    schema: { name: z.string().min(1).max(64) },
+    schema: {
+      name: z.string().min(1).max(64),
+      // 11.x 的 SiteStart 同时接受 id，带上可提高兼容性
+      id: z.coerce.number().int().min(1).optional(),
+      webname: z.string().min(1).max(64).optional(),
+    },
   },
   {
     key: 'site.stop',
@@ -150,7 +155,32 @@ export const OPS: OpDef[] = [
     base: 'site.manage',
     ownKind: 'site',
     ownerParam: 'name',
-    schema: { name: z.string().min(1).max(64) },
+    schema: {
+      name: z.string().min(1).max(64),
+      id: z.coerce.number().int().min(1).optional(),
+      webname: z.string().min(1).max(64).optional(),
+    },
+  },
+  {
+    key: 'site.config',
+    title: '修改网站配置',
+    group: 'site',
+    path: '/site',
+    action: 'SetSite',
+    base: 'site.manage',
+    ownKind: 'site',
+    ownerParam: 'webname',
+    dangerous: true,
+    schema: {
+      id: z.coerce.number().int().min(1),
+      webname: z.string().min(1).max(64),
+      ps: z.string().max(128).optional(),
+      /** 网站根目录 */
+      path: z.string().max(256).optional(),
+      /** 面板 PHP 版本 id */
+      type_id: z.coerce.number().int().min(0).max(99).optional(),
+      /**  FTP / 数据库 等选项交给面板默认值 */
+    },
   },
 
   /* ---------------- 数据库 ---------------- */
