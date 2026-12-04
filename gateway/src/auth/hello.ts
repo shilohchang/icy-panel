@@ -77,6 +77,9 @@ function proxy(req: IncomingMessage, res: ServerResponse, pathname: string) {
           'content-length': payload.length,
           accept: 'application/json',
           'user-agent': String(req.headers['user-agent'] ?? 'IcyPanel-Hello/1.0'),
+          // 最后一步 /auth/desktop/complete 需要用登录返回的 Bearer 令牌，
+          // 页面是从临时端口发请求的，这里必须原样转发
+          ...(req.headers.authorization ? { authorization: String(req.headers.authorization) } : {}),
         },
       },
       (up) => {
