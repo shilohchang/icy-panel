@@ -1,6 +1,6 @@
 [Unit]
 Description=IcyPanel 安全网关（mTLS + 通行密钥）
-Documentation=file:/opt/icypanel/docs/部署手册.md
+Documentation=https://github.com/shilohchang/icy-panel
 After=network-online.target
 Wants=network-online.target
 
@@ -29,7 +29,10 @@ ProtectKernelModules=true
 ProtectControlGroups=true
 RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
 LockPersonality=true
-MemoryDenyWriteExecute=true
+# 必须为 false：V8 启动时要 mprotect(PROT_EXEC) 管理 JIT 内存，
+# 开启 MemoryDenyWriteExecute 会让 Node 在 Isolate 初始化阶段直接 trap
+# （Fatal error: Check failed: 12 == (*__errno_location ()) / status=5/TRAP）
+MemoryDenyWriteExecute=false
 
 # 日志走 journald：journalctl -u icypanel-gateway -f
 StandardOutput=journal
