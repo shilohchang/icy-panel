@@ -23,7 +23,10 @@ PrivateTmp=true
 ProtectSystem=strict
 ProtectHome=true
 # data 存库与 JWT 密钥；pki/ca 存放签发客户端证书时生成的序列号文件
-ReadWritePaths=/opt/icypanel/data /opt/icypanel/pki
+# 管理面板时必须能写：面板数据库(default.db)、site_total.conf、vhost 配置，
+# 以及建站时写入的站点根目录。否则 SiteStop/DeleteSite 会报
+# "attempt to write a readonly database" / "Read-only file system"。
+ReadWritePaths=/opt/icypanel/data /opt/icypanel/pki /www/server/panel /www/wwwroot
 ProtectKernelTunables=true
 ProtectKernelModules=true
 ProtectControlGroups=true

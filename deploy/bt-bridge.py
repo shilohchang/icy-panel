@@ -80,6 +80,28 @@ def main():
 
     sys.path.insert(0, PANEL_DIR)
     sys.path.insert(0, os.path.join(PANEL_DIR, 'class'))
+
+    # 11.x 的 data.py 已经没有 setData()，但改站点备注只需要写一行字段。
+    # 严格白名单：只允许改 sites/databases 的 ps 字段，避免变成通用 SQL 接口。
+    if module_key == '/data' and action == 'setData':
+        table = str(params.get('table') or '')
+        field = str(params.get('field') or '')
+        try:
+            row_id = int(params.get('id') or 0)
+        except (TypeError, ValueError):
+            row_id = 0
+        value = str(params.get('value') or '')
+        if table not in ('sites', 'databases') or field != 'ps' or row_id <= 0:
+            return fail('非法的 setData 参数', 'bad_input')
+        try:
+            os.chdir(PANEL_DIR)
+            import public as _public
+
+            _public.M(table).where('id=?', (row_id,)).save(field, value)
+        except Exception as exc:  # noqa: BLE001
+            return fail('保存备注失败：%s' % exc, 'panel_call_failed')
+        return emit({'status': True})
+
     try:
         os.chdir(PANEL_DIR)  # 面板代码大量使用相对路径（data/、class/）
     except Exception:
