@@ -34,3 +34,7 @@ admin.json
 .idea/
 .DS_Store
 *.log
+
+# Python 缓存
+__pycache__/
+*.pyc

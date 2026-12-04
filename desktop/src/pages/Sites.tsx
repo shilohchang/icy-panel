@@ -350,13 +350,14 @@ export default function Sites({ me, onOpenDirectory }: { me: Me; onOpenDirectory
             />
           </fieldset>
           <fieldset className="fieldset">
-            <legend className="fieldset-legend">运行目录（相对根目录，留空不改）</legend>
+            <legend className="fieldset-legend">运行目录（留空不改）</legend>
             <input
               className="input w-full font-mono"
-              placeholder="public"
+              placeholder="/public"
               value={configForm.runPath}
               onChange={(e) => setConfigForm({ ...configForm, runPath: e.target.value })}
             />
+            <p className="text-xs text-base-content/50">必须以 / 开头，面板会直接拼到站点根目录后面。</p>
           </fieldset>
           <p className="text-xs text-base-content/50">PHP 版本请在创建网站时选择；如需后续修改请提供面板对应方法名。</p>
         </Modal>
