@@ -127,6 +127,12 @@ export const config = {
     range: str('ICYPANEL_HELLO_PORT_RANGE', '30000-39999'),
   },
 
+  /**
+   * 根路径伪装地址：访问 https://域名:端口/ 会 302 到这里，
+   * 免得端口被扫到就直接暴露「这是个管理网关」。留空则跳回 /auth。
+   */
+  decoy: str('ICYPANEL_DECOY_URL', 'https://www.bilibili.com/video/BV1GJ411x7h7'),
+
   auth: {
     jwtSecret: resolveJwtSecret(),
     /** 会话有效期（分钟） */

@@ -92,7 +92,16 @@ function sendWeb(reply: any, file: string, type: string) {
   return reply.send(readFileSync(full));
 }
 
-app.get('/', async (_req, reply) => reply.redirect('/auth'));
+/**
+ * 根路径伪装：直接跳到配置里的地址（默认一个 B 站视频），
+ * 让 18635 端口从外面看只是个普通站点，不看不出这是管理网关。
+ * ICYPANEL_DECOY_URL 置空则回到通行密钥页（调试用）。
+ */
+app.get('/', async (_req, reply) => {
+  const target = config.decoy;
+  if (!target) return reply.redirect('/auth', 302);
+  return reply.redirect(target, 302);
+});
 app.get('/auth', async (_req, reply) => sendWeb(reply, 'auth.html', 'text/html; charset=utf-8'));
 app.get('/auth.js', async (_req, reply) => sendWeb(reply, 'auth.js', 'application/javascript; charset=utf-8'));
 app.get('/favicon.ico', async (_req, reply) => reply.status(204).send());
