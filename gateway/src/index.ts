@@ -5,6 +5,7 @@ import { config, assertRuntimeConfig } from './config.js';
 import { migrate } from './db.js';
 import { AppError } from './errors.js';
 import { authRoutes } from './routes/auth.js';
+import { closeAllHelloPorts } from './auth/hello.js';
 import { apiRoutes } from './routes/api.js';
 import { peerFingerprint } from './auth/session.js';
 import { deviceByFingerprint, purgeTickets } from './store.js';
@@ -144,4 +145,12 @@ try {
 } catch (err) {
   app.log.error(err);
   process.exit(1);
+}
+
+// 退出时把一次性页面端口收干净
+for (const sig of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(sig, () => {
+    closeAllHelloPorts();
+    process.exit(0);
+  });
 }

@@ -28,6 +28,7 @@ import {
   type UserRow,
 } from '../store.js';
 import { issueClientCert, normalizeFingerprint } from '../pki/index.js';
+import { closeHelloPort, helloUrl, openHelloPort } from '../auth/hello.js';
 import { one, run } from '../db.js';
 import {
   authenticationOptions,
@@ -617,11 +618,16 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
       ip: clientIp(req),
       expiresAt: Date.now() + config.auth.ticketSeconds * 1000,
     });
+    // Windows Hello 确认页走一次性随机端口：票据用完/超时即关，页面上不再暴露在固定端口
+    const fallbackUrl = `${config.webauthn.origin}/auth?ticket=${encodeURIComponent(ticket)}`;
+    const port = await openHelloPort(ticket, config.auth.ticketSeconds * 1000 + 30_000);
     return {
       ok: true,
       ticket,
       expiresIn: config.auth.ticketSeconds,
-      url: `${config.webauthn.origin}/auth?ticket=${encodeURIComponent(ticket)}`,
+      url: port ? helloUrl(ticket, port) : fallbackUrl,
+      /** 临时端口不可达时（例如安全组没放行）客户端会退回这个地址 */
+      fallbackUrl,
     };
   });
 
@@ -632,9 +638,13 @@ export const authRoutes: FastifyPluginAsync = async (app) => {
     const t = findTicket(body.ticket);
     if (!t) throw badRequest('票据不存在');
     if (t.fingerprint !== fp) throw forbidden('票据与当前设备不匹配');
-    if (t.expires_at < Date.now()) return { ok: false, status: 'expired' };
+    if (t.expires_at < Date.now()) {
+      closeHelloPort(t.ticket);
+      return { ok: false, status: 'expired' };
+    }
     if (t.status === 'approved') {
       burnTicket(t.ticket);
+      closeHelloPort(t.ticket);
       return { ok: true, status: 'approved', token: t.token, userId: t.user_id };
     }
     return { ok: true, status: 'pending' };

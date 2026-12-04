@@ -116,6 +116,17 @@ export const config = {
     origin: str('ICYPANEL_ORIGIN', `https://localhost:${num('ICYPANEL_PORT', 8443)}`),
   },
 
+  /**
+   * Windows Hello 确认页的临时端口：
+   * 每张登录票据单独开一个随机端口的一次性页面，票据用掉或超时即关。
+   * 关闭后页面退回 origin 上的固定端口。
+   */
+  hello: {
+    enabled: bool('ICYPANEL_HELLO_PORT', true),
+    /** 随机端口范围，记得在安全组/防火墙放行这一段 */
+    range: str('ICYPANEL_HELLO_PORT_RANGE', '30000-39999'),
+  },
+
   auth: {
     jwtSecret: resolveJwtSecret(),
     /** 会话有效期（分钟） */

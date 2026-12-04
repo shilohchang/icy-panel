@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { bridge, isDesktop, listenPasskeyResult } from '../lib/bridge';
+import { bridge, isDesktop } from '../lib/bridge';
 import { demoBridge } from '../lib/demo';
 import { Icon, Modal, confirmDialog } from '../components/ui';
 import { QrImage } from '../components/QrCode';
@@ -104,28 +104,6 @@ export default function Login({ onLogin }: { onLogin: () => void }) {
       }
     })();
     return stopTimers;
-  }, []);
-
-  // 系统登录对话框关闭后回传结果：确认成功则直接进入控制台
-  useEffect(() => {
-    let off: (() => void) | null = null;
-    let alive = true;
-    void listenPasskeyResult((approved) => {
-      setBusy('');
-      if (!approved) return;
-      stopLoginTimers();
-      void (async () => {
-        await refreshDevice();
-        onLoginRef.current();
-      })();
-    }).then((fn) => {
-      if (alive) off = fn;
-      else fn();
-    });
-    return () => {
-      alive = false;
-      off?.();
-    };
   }, []);
 
   async function refreshDevice() {

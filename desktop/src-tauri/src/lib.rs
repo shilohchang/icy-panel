@@ -12,17 +12,10 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use tauri::{AppHandle, Emitter, Manager, State};
-
-/// 通行密钥登录对话框的窗口标签（capabilities 里按此标签授权）
-const PASSKEY_WINDOW: &str = "passkey";
-/// 对话框把结果回传给主窗口的事件名
-const PASSKEY_EVENT: &str = "passkey:result";
+use tauri::{AppHandle, Manager, State};
 
 pub struct AppState {
     token: Mutex<Option<String>>,
-    /// 对话框关闭前写入的结论；由窗口销毁事件取走并转发给主窗口
-    passkey_result: Mutex<Option<bool>>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -327,7 +320,26 @@ fn session_alive(state: State<'_, AppState>) -> bool {
     state.token.lock().unwrap().is_some()
 }
 
-/* ---------------- 通行密钥登录（系统对话框） ---------------- */
+/* ---------------- 通行密钥登录 ---------------- */
+
+/// 探测网关给这张票据开的一次性端口是否真的可达。
+/// 安全组/防火墙没放行那段端口时，退回 origin 上的固定地址，登录不至于卡死。
+async fn hello_reachable(app: &AppHandle, url: &str) -> bool {
+    let cfg = read_config(app);
+    let client = match reqwest::Client::builder()
+        .danger_accept_invalid_certs(cfg.insecure_tls)
+        .timeout(Duration::from_millis(1500))
+        .user_agent("IcyPanel-Desktop/1.0")
+        .build()
+    {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    match client.get(url).send().await {
+        Ok(res) => res.status().is_success() || res.status().is_redirection(),
+        Err(_) => false,
+    }
+}
 
 /// 向网关申请一张登录票据；二维码由客户端渲染，手机或本机浏览器负责确认身份
 #[tauri::command]
@@ -336,85 +348,25 @@ async fn passkey_ticket(app: AppHandle) -> Result<Value, String> {
     if res.get("ok").and_then(|v| v.as_bool()) != Some(true) {
         return Ok(res);
     }
+
+    let url = res.get("url").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let fallback = res
+        .get("fallbackUrl")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
+    let mut final_url = url.clone();
+    if !url.is_empty() && !fallback.is_empty() && url != fallback && !hello_reachable(&app, &url).await
+    {
+        final_url = fallback;
+    }
+
     Ok(json!({
         "ok": true,
         "ticket": res.get("ticket").cloned().unwrap_or(Value::Null),
-        "url": res.get("url").cloned().unwrap_or(Value::Null),
+        "url": final_url,
         "expiresIn": res.get("expiresIn").cloned().unwrap_or(json!(180)),
     }))
-}
-
-/// 弹出独立的系统对话框窗口展示 passkey 二维码。
-/// 窗口挂在主窗口之上（owned window），不进任务栏，关闭后由销毁事件回传结果。
-///
-/// 必须是 async 命令：同步命令跑在主线程上，而 `WebviewWindowBuilder::build()`
-/// 内部要把创建请求投递回主线程并等待完成，直接在主线程里调用会自锁——
-/// 表现就是弹出一个 about:blank 的白窗口、点 X 也关不掉。
-#[tauri::command]
-async fn passkey_dialog(
-    app: AppHandle,
-    ticket: String,
-    url: String,
-    expires_in: Option<u64>,
-) -> Result<(), String> {
-    // 已有一个对话框时直接聚焦，避免重复开窗
-    for (label, win) in app.webview_windows() {
-        if label == PASSKEY_WINDOW {
-            let _ = win.unminimize();
-            let _ = win.set_focus();
-            return Ok(());
-        }
-    }
-
-    let data = json!({
-        "ticket": ticket,
-        "url": url,
-        "expiresIn": expires_in.unwrap_or(180),
-    });
-
-    let mut builder = tauri::WebviewWindowBuilder::new(
-        &app,
-        PASSKEY_WINDOW,
-        tauri::WebviewUrl::App("index.html".into()),
-    )
-    .title("IcyPanel · 通行密钥登录")
-    .inner_size(430.0, 620.0)
-    .min_inner_size(430.0, 620.0)
-    .resizable(false)
-    .maximizable(false)
-    .minimizable(false)
-    .skip_taskbar(true)
-    .center()
-    .focused(true)
-    .initialization_script(format!(
-        "window.__ICYPANEL_PASSKEY__ = {};",
-        serde_json::to_string(&data).map_err(|e| e.to_string())?
-    ));
-
-    if let Some(main) = app.get_webview_window("main") {
-        builder = builder
-            .parent(&main)
-            .map_err(|e| format!("无法挂载登录对话框：{e}"))?;
-    }
-
-    builder
-        .build()
-        .map_err(|e| format!("无法打开登录对话框：{e}"))?;
-    Ok(())
-}
-
-/// 对话框侧调用：记录结论并关闭自己；结果在窗口销毁时转发给主窗口。
-/// 同样必须是 async：同步命令在主线程里关闭自己会重入窗口过程，导致消息循环异常退出。
-#[tauri::command]
-async fn passkey_finish(
-    state: State<'_, AppState>,
-    window: tauri::WebviewWindow,
-    approved: bool,
-) -> Result<(), String> {
-    if let Ok(mut slot) = state.passkey_result.lock() {
-        *slot = Some(approved);
-    }
-    window.close().map_err(|e| e.to_string())
 }
 
 /* ---------------- 业务请求（令牌不外泄到前端） ---------------- */
@@ -506,24 +458,6 @@ pub fn run() {
     tauri::Builder::default()
         .manage(AppState {
             token: Mutex::new(None),
-            passkey_result: Mutex::new(None),
-        })
-        .on_window_event(|window, event| {
-            if window.label() != PASSKEY_WINDOW {
-                return;
-            }
-            if let tauri::WindowEvent::Destroyed = event {
-                let approved = window
-                    .state::<AppState>()
-                    .passkey_result
-                    .lock()
-                    .ok()
-                    .and_then(|mut slot| slot.take())
-                    .unwrap_or(false);
-                let _ = window
-                    .app_handle()
-                    .emit_to("main", PASSKEY_EVENT, json!({ "approved": approved }));
-            }
         })
         .invoke_handler(tauri::generate_handler![
             config_get,
@@ -539,8 +473,6 @@ pub fn run() {
             logout,
             session_alive,
             passkey_ticket,
-            passkey_dialog,
-            passkey_finish,
             api,
             set_window_mode,
             close_window,

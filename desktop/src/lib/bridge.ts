@@ -51,14 +51,6 @@ export const bridge = {
   passkeyTicket(): Promise<any> {
     return isDesktop ? call('passkey_ticket') : demoBridge.beginLogin();
   },
-  /** 弹出独立的系统对话框窗口展示 passkey 二维码 */
-  passkeyDialog(ticket: string, url: string, expiresIn = 180): Promise<unknown> {
-    return isDesktop ? call('passkey_dialog', { ticket, url, expiresIn }) : Promise.resolve({ ok: true });
-  },
-  /** 对话框完成（或取消）后关闭自己并通知主窗口 */
-  passkeyFinish(approved: boolean): Promise<unknown> {
-    return isDesktop ? call('passkey_finish', { approved }) : Promise.resolve({ ok: true });
-  },
   pollLogin(ticket: string): Promise<any> {
     return isDesktop ? call('poll_login', { ticket }) : demoBridge.pollLogin();
   },
@@ -91,17 +83,6 @@ export const op = {
     return bridge.api<T>('POST', `/api/op/${key}`, params);
   },
 };
-
-/**
- * 监听系统登录对话框的结果。
- * 对话框在窗口销毁时通过 Rust 侧 emit 回传 approved（用户取消时为 false）。
- */
-export function listenPasskeyResult(handler: (approved: boolean) => void): Promise<() => void> {
-  if (!isDesktop) return Promise.resolve(() => {});
-  return import('@tauri-apps/api/event').then(({ listen }) =>
-    listen<{ approved: boolean }>('passkey:result', (e) => handler(e.payload?.approved === true)),
-  );
-}
 
 export function errorText(res: any, fallback = '操作失败'): string {
   if (!res) return fallback;
