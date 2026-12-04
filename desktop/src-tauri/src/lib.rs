@@ -336,8 +336,12 @@ async fn passkey_ticket(app: AppHandle) -> Result<Value, String> {
 
 /// 弹出独立的系统对话框窗口展示 passkey 二维码。
 /// 窗口挂在主窗口之上（owned window），不进任务栏，关闭后由销毁事件回传结果。
+///
+/// 必须是 async 命令：同步命令跑在主线程上，而 `WebviewWindowBuilder::build()`
+/// 内部要把创建请求投递回主线程并等待完成，直接在主线程里调用会自锁——
+/// 表现就是弹出一个 about:blank 的白窗口、点 X 也关不掉。
 #[tauri::command]
-fn passkey_dialog(
+async fn passkey_dialog(
     app: AppHandle,
     ticket: String,
     url: String,
@@ -389,9 +393,10 @@ fn passkey_dialog(
     Ok(())
 }
 
-/// 对话框侧调用：记录结论并关闭自己；结果在窗口销毁时转发给主窗口
+/// 对话框侧调用：记录结论并关闭自己；结果在窗口销毁时转发给主窗口。
+/// 同样必须是 async：同步命令在主线程里关闭自己会重入窗口过程，导致消息循环异常退出。
 #[tauri::command]
-fn passkey_finish(
+async fn passkey_finish(
     state: State<'_, AppState>,
     window: tauri::WebviewWindow,
     approved: bool,
