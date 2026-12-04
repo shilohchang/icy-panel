@@ -24,9 +24,13 @@ die() { printf '\n\033[1;31m✗ %s\033[0m\n' "$*" >&2; exit 1; }
 [ "$(id -u)" -eq 0 ] || die "请使用 root 运行"
 
 say "检查依赖"
-[ -n "$NODE_BIN" ] || die "未找到 node，请先安装 Node.js 20+（推荐 nvm 或 nodejs 官方源）"
-NODE_MAJOR="$($NODE_BIN -p 'process.versions.node.split(".")[0]')"
-[ "$NODE_MAJOR" -ge 20 ] || die "Node.js 版本过低（当前 $($NODE_BIN -v)，需要 >= 20）"
+[ -n "$NODE_BIN" ] || die "未找到 node，请先安装 Node.js 24（推荐 NodeSource 或 nvm）"
+# 网关用内置 node:sqlite 存库：Node 20 完全没有，Node 22.13 起才可用。
+# 直接探测能力比比对版本号可靠。
+if ! "$NODE_BIN" -e "require('node:sqlite')" >/dev/null 2>&1; then
+  die "当前 Node $($NODE_BIN -v) 不支持内置模块 node:sqlite，请升级到 Node 24 LTS（或 22.13+）后重试：
+      curl -fsSL https://deb.nodesource.com/setup_24.x | bash - && apt-get install -y nodejs"
+fi
 command -v openssl >/dev/null || die "未找到 openssl"
 echo "  node $($NODE_BIN -v) / openssl $(openssl version | awk '{print $2}')"
 
@@ -79,10 +83,17 @@ if [ ! -f .env ]; then
 fi
 
 say "初始化证书体系"
-[ -f "$APP_DIR/pki/ca/client-ca.crt" ] || node dist/cli.js init "$(grep '^ICYPANEL_RP_ID=' .env | cut -d= -f2 | tr -d '\r')"
+[ -f "$APP_DIR/pki/ca/client-ca.crt" ] || "$NODE_BIN" dist/cli.js init "$(grep '^ICYPANEL_RP_ID=' .env | cut -d= -f2 | tr -d '\r')"
 
 say "安装 systemd 服务"
-cp "$APP_DIR/deploy/icypanel-gateway.service" /etc/systemd/system/
+# 用实际找到的 node 路径，避免 nvm / NodeSource 安装位置不同导致服务启动失败
+sed "s|^ExecStart=.*|ExecStart=${NODE_BIN} dist/index.js|" \
+  "$APP_DIR/deploy/icypanel-gateway.service" > /etc/systemd/system/icypanel-gateway.service
+case "$NODE_BIN" in
+  /root/*|/home/*)
+    echo "  ! node 位于 $NODE_BIN，unit 里的 ProtectHome=true 会挡住它；建议改用 NodeSource 安装系统级 node"
+    ;;
+esac
 systemctl daemon-reload
 systemctl enable --now icypanel-gateway
 sleep 1

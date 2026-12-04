@@ -31,7 +31,7 @@ IcyPanel 把密钥留在服务器侧，客户端只拿到「经过授权的最�
 
 ```
 icypanel/
-├── gateway/              服务端网关（Node 20+ / TypeScript / Fastify）
+├── gateway/              服务端网关（Node 24+ / TypeScript / Fastify，SQLite 用内置 node:sqlite）
 │   ├── src/
 │   │   ├── index.ts      入口：mTLS 强制、路由挂载、错误处理
 │   │   ├── config.ts     配置（.env）

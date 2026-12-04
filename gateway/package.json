@@ -3,6 +3,9 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=22.13"
+  },
   "description": "IcyPanel 安全网关：mTLS + Passkey 双因素，面向宝塔面板的细粒度授权中转层",
   "main": "dist/index.js",
   "scripts": {
