@@ -23,6 +23,14 @@ const httpsAgent = new https.Agent({
   rejectUnauthorized: !config.bt.insecure,
 });
 
+/**
+ * 面板的 check_client_info() 用 User-Agent 判断「是不是浏览器」，
+ * 不含 Mozilla 的 UA 会被当成陌生 IP，进而被登录门禁伪装成 404。
+ */
+const BROWSER_UA =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) ' +
+  'Chrome/120.0.0.0 Safari/537.36 IcyPanel-Gateway/1.0';
+
 export interface BtResult {
   raw: any;
   ms: number;
@@ -45,8 +53,12 @@ class BtClient {
     return { request_time, request_token };
   }
 
-  /** 调用面板接口，pathname 形如 /site，action 通过参数传入 */
-  async call(pathname: string, params: BtParams = {}, timeoutMs = config.bt.timeoutMs): Promise<BtResult> {
+  /**
+   * 单次请求。
+   * 11.x 面板的登录门禁会把「未登录」请求伪装成 nginx 404（空响应），
+   * 并在响应里下发会话 Cookie；带上它重放一次就能通过，见 call()。
+   */
+  private request(pathname: string, params: BtParams, timeoutMs: number): Promise<BtResult> {
     if (!config.bt.apiSk) {
       throw new BtError('网关未配置宝塔接口密钥（BT_API_SK）', 500);
     }
@@ -77,7 +89,10 @@ class BtClient {
             'Content-Type': 'application/x-www-form-urlencoded',
             'Content-Length': Buffer.byteLength(payload),
             Accept: 'application/json',
-            'User-Agent': 'IcyPanel-Gateway/1.0',
+            // 面板的 check_client_info() 用 UA 判断是否浏览器，非 Mozilla 一律当作陌生 IP
+            'User-Agent': BROWSER_UA,
+            // 让面板在「需要登录」时返回 JSON 而不是伪装成 nginx 的 404
+            'X-Http-Token': '1',
             ...(this.cookie ? { Cookie: this.cookie } : {}),
           },
           timeout: timeoutMs,
@@ -104,24 +119,32 @@ class BtClient {
               this.lastError = `HTTP ${res.statusCode}`;
               const hint =
                 res.statusCode === 404
-                  ? '：接口路径不存在。面板若启用了「安全入口」，BT_URL 必须带上它，例如 http://127.0.0.1:12345/a1b2c3d4'
+                  ? '：接口路径不存在或面板未放行该请求（安全入口 / 登录会话）'
                   : '';
-              reject(new BtError(`面板返回 HTTP ${res.statusCode}${hint}`, 502, text.slice(0, 500)));
+              reject(new BtError(`面板返回 HTTP ${res.statusCode}${hint}`, res.statusCode === 404 ? 404 : 502, text.slice(0, 500)));
               return;
             }
+            let raw: any;
             try {
-              const raw = JSON.parse(text);
-              if (raw && typeof raw === 'object' && raw.status === false && raw.msg) {
-                this.lastError = String(raw.msg);
-              } else {
-                this.lastError = null;
-                this.lastOkAt = Date.now();
-              }
-              resolve({ raw, ms });
+              raw = JSON.parse(text);
             } catch {
               this.lastError = '响应非 JSON';
               reject(new BtError('面板响应不是合法 JSON（检查地址与安全入口）', 502, text.slice(0, 500)));
+              return;
             }
+            // 面板的「登录会话失效」固定返回 code -8888
+            if (raw && typeof raw === 'object' && raw.code === -8888) {
+              this.lastError = String(raw.msg ?? '登录会话已失效');
+              reject(new BtError(this.lastError, 401, text.slice(0, 500)));
+              return;
+            }
+            if (raw && typeof raw === 'object' && raw.status === false && raw.msg) {
+              this.lastError = String(raw.msg);
+            } else {
+              this.lastError = null;
+              this.lastOkAt = Date.now();
+            }
+            resolve({ raw, ms });
           });
         },
       );
@@ -133,6 +156,26 @@ class BtClient {
       req.write(payload);
       req.end();
     });
+  }
+
+  /**
+   * 调用面板接口，pathname 形如 /system，action 通过参数传入。
+   * 11.x 首次请求会先被登录门禁挡一次（伪装 404 / -8888）并下发会话 Cookie，
+   * 这里自动用新 Cookie 重放一次。
+   */
+  async call(pathname: string, params: BtParams = {}, timeoutMs = config.bt.timeoutMs): Promise<BtResult> {
+    let lastErr: unknown;
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        return await this.request(pathname, params, timeoutMs);
+      } catch (err) {
+        lastErr = err;
+        const retryable = err instanceof BtError && (err.status === 404 || err.status === 401);
+        if (attempt === 1 || !retryable) break;
+        await new Promise((r) => setTimeout(r, 80));
+      }
+    }
+    throw lastErr;
   }
 
   health() {
